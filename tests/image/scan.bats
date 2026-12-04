@@ -20,6 +20,7 @@ setup() {
   SYSTEM="${BATS_TEST_TMPDIR}/system"
   mkdir -p "${SYSTEM}"
   sed -i "s|^readonly SCRUBBED_PATH=.*|readonly SCRUBBED_PATH=\"${SYSTEM}:/usr/bin:/bin\"|" "${SCAN}"
+  grep -qx "readonly SCRUBBED_PATH=\"${SYSTEM}:/usr/bin:/bin\"" "${SCAN}"
   CHECKSUMS="${BATS_TEST_TMPDIR}/scripts/image/scanners/checksums.sha256"
   DIGEST="$(printf 'b%.0s' {1..64})"
   export IMAGE="ghcr.io/acme/api@sha256:${DIGEST}"
@@ -171,6 +172,9 @@ lines_output() {
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"The runner's skopeo cannot keep an image's digests when it copies it."* ]]
   rm "${SYSTEM}/skopeo"
+  # Search only the test's system folder, so the test does not find a skopeo installed on the machine.
+  sed -i "s|^readonly SCRUBBED_PATH=.*|readonly SCRUBBED_PATH=\"${SYSTEM}\"|" "${SCAN}"
+  grep -qx "readonly SCRUBBED_PATH=\"${SYSTEM}\"" "${SCAN}"
   run "${SCAN}" check
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"scan-image needs skopeo in the runner's system folders"* ]]
