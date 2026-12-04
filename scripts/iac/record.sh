@@ -34,7 +34,7 @@
 #   SAVED_PLAN                 The saved plan file, from `terraform plan -out`.
 #   REPLAN                     Pre-deploy only. A new plan as JSON, made in the job that applies, just before the
 #                              apply. It is never applied.
-#   SCAN_REPORTS               Plan only. Scan reports of the plan as JSON (PLAN), one per line: the scanner's
+#   SCANNER_REPORTS            Plan only. Scan reports of the plan as JSON (PLAN), one per line: the scanner's
 #                              name, a space, the report's path.
 #   APPLY_LOG                  The output of `terraform apply -json`.
 #   STATE                      The state after the apply, from `terraform show -json`. Post-verify
@@ -85,9 +85,9 @@ require_file() {
 
 # The file inputs of record-iac, as VARIABLE:input, and the inputs each stage
 # reads.
-readonly RECORD_FILE_INPUTS=(PLAN:plan SAVED_PLAN:saved-plan REPLAN:replan SCAN_REPORTS:scan-reports APPLY_LOG:apply-log
+readonly RECORD_FILE_INPUTS=(PLAN:plan SAVED_PLAN:saved-plan REPLAN:replan SCANNER_REPORTS:scanner-reports APPLY_LOG:apply-log
   STATE:state REFRESH_ONLY_PLANS:refresh-only-plans)
-readonly PLAN_STAGE_INPUTS="plan saved-plan scan-reports"
+readonly PLAN_STAGE_INPUTS="plan saved-plan scanner-reports"
 readonly PRE_DEPLOY_STAGE_INPUTS="plan saved-plan replan"
 readonly POST_DEPLOY_STAGE_INPUTS="plan saved-plan apply-log state"
 readonly POST_VERIFY_STAGE_INPUTS="refresh-only-plans state"
@@ -123,7 +123,7 @@ record_event() {
     plan)
       require_file plan "${PLAN:-}"
       require_file saved-plan "${SAVED_PLAN:-}"
-      add_scan_report_options "${SCAN_REPORTS:-}" "${SCANNERS[@]}"
+      add_scanner_report_options "${SCANNER_REPORTS:-}" "${SCANNERS[@]}"
       # The state check reads the job's own TF_DATA_DIR when it is set.
       local status=0
       state_check "${dir}" "${work}" || status=$?
@@ -133,7 +133,7 @@ record_event() {
       fi
       [[ "${linked}" == false ]] || install_scanners "${work}/scanners-install.txt"
       check_stage "${work}" plan --plan="${PLAN}" --saved-plan="${SAVED_PLAN}" \
-        ${SCAN_REPORT_OPTIONS[@]+"${SCAN_REPORT_OPTIONS[@]}"} "${run_args[@]}"
+        ${SCANNER_REPORT_OPTIONS[@]+"${SCANNER_REPORT_OPTIONS[@]}"} "${run_args[@]}"
       ;;
     pre_deploy)
       # Optional: the plan rendered from the saved plan file the job will
@@ -261,7 +261,7 @@ cmd_run() {
     result="$(local_pre_deploy_result "${work}" "${out}" "${UNIT}")" || status=$?
     [[ "${status}" -ne 0 ]] \
       || echo "::notice::A project not linked to the server does not run the pre-deploy stage, and this unit's record does not require it. Nothing was checked."
-    [[ "${status}" -eq 0 || "${result}" == "${PRE_DEPLOY_CANNOT_RUN_RESULT}" ]] || result="$(record_scope_failure "${status}")"
+    [[ "${status}" -eq 0 || "${result}" == "${PRE_DEPLOY_CANNOT_RUN_RESULT}" ]] || result="$(record_failure_result "${status}")"
   else
     STATE_CHECK_FAILED=false
     record_event "${dir}" "${work}" "${linked}" "${run_args[@]}" || status=$?
@@ -280,7 +280,7 @@ cmd_run() {
       local required
       required="$(record_requires_stage "${work}" "${out}" "${UNIT}" "${STAGE}")" || status=$?
       if [[ "${status}" -ne 0 ]]; then
-        result="$(record_scope_failure "${status}")"
+        result="$(record_failure_result "${status}")"
       elif [[ "${required}" == false ]]; then
         result="not required"
       fi

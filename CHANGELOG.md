@@ -31,7 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its version. Terraform is the only supported tool.
 - Scanners in a project linked to Iltero Platform. `deploy` and `record-iac` install the scanners the Iltero CLI pins,
   and the run's settings decide which ones run.
-- `scan-reports` input on `record-iac`, which gives the plan stage the reports of scanners that the workflow ran.
+- `scanner-reports` input on `record-iac`, which gives the plan stage the reports of scanners that the workflow ran.
+- `scan-image` action. In a local run, it scans a pushed container image for known vulnerabilities with Grype, Trivy or
+  both, at the versions and with the settings the Iltero CLI reads, and gives `record-image` the files of each scan.
+- `scanner-reports`, `scanner-package-lists`, `image-layout`, `vulnerability-database-metadata`,
+  `java-database-metadata` and `vulnerability-database-age-limit-days` inputs on `record-image`, which give the plan
+  stage of a local run the scans of `scan-image`.
+- `record-image` verifies the unit's record after each stage of a local run, fails the step when the record does not
+  verify, and shows the CLI's notes on the image's vulnerability scans in the job summary.
 - `registry-host` input on `deploy` and `preview`, which downloads private modules with the job's GitHub identity
   token.
 - `write-report` input on `deploy`, `record-iac` and `verify`, which writes a report of each record as HTML and

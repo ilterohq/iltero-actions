@@ -18,13 +18,8 @@ readonly ACTION_DIRECTORY
 # The variables of the job that run_guarded always gives the tool.
 readonly GUARDED_BASE_ENV=(PATH HOME)
 # The job's network settings, which run_guarded gives the tool when the job
-# sets them: the proxy to reach the internet through, the hosts to reach
-# without it, and the certificates to trust. A runner behind a proxy needs
-# them to download the tool's providers and modules.
-readonly GUARDED_NETWORK_ENV=(
-  HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy
-  SSL_CERT_FILE SSL_CERT_DIR
-)
+# sets them.
+readonly GUARDED_NETWORK_ENV=("${NETWORK_SETTINGS[@]}")
 
 # Succeeds when run_guarded takes NAME from the job's own environment, so
 # no caller and no adapter may set it.

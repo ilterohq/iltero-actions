@@ -32,6 +32,17 @@ readonly COMMIT_PATTERN="^[${LOWERCASE_HEX_DIGITS}]{40}$"
 # A SHA-256 digest: 64 lowercase hexadecimal digits.
 # shellcheck disable=SC2034
 readonly SHA256_PATTERN="^[${LOWERCASE_HEX_DIGITS}]{64}$"
+
+# The job's network settings that the tools the actions run get when the job
+# sets them: the proxy to reach the internet through, the hosts to reach
+# without it, and the certificates to trust. A runner behind a proxy needs
+# them to download a tool's providers, modules or databases. Read by the
+# scripts that source this file.
+# shellcheck disable=SC2034
+readonly NETWORK_SETTINGS=(
+  HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy
+  SSL_CERT_FILE SSL_CERT_DIR
+)
 # Succeeds when NAME can name a directory, a file and an artifact: it follows
 # PORTABLE_NAME_PATTERN, and is not "." or "..".
 is_portable_name() {
@@ -354,6 +365,27 @@ markdown_escape() {
     fi
   done
   echo "${out}"
+}
+
+# Writes one step output whose value is the LINES that follow, one per line,
+# between two lines of a random delimiter. No line may hold a line break or
+# be the delimiter, so the value cannot end early or add other outputs.
+write_lines_output() {
+  local name="$1"
+  shift
+  [[ "${name}" =~ ^[${LOWERCASE_LETTERS}][${LOWERCASE_LETTERS}${DIGITS}-]*$ ]] || die "Invalid output name '${name}'."
+  [[ -n "${GITHUB_OUTPUT:-}" ]] || die "GITHUB_OUTPUT is not set. Run this action inside a GitHub Actions job."
+  local delimiter line
+  delimiter="iltero-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  for line in "$@"; do
+    [[ "${line}" != *$'\n'* && "${line}" != *$'\r'* && "${line}" != "${delimiter}" ]] \
+      || die "A line of output '${name}' holds a line break, or is the output's delimiter."
+  done
+  {
+    echo "${name}<<${delimiter}"
+    [[ $# -eq 0 ]] || printf '%s\n' "$@"
+    echo "${delimiter}"
+  } >> "${GITHUB_OUTPUT}"
 }
 
 # Writes one step output. The value must be a single line, so it cannot add

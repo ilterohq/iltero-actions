@@ -174,6 +174,76 @@ them. Do not keep them. The record keeps no copy of them. In a tracked run it ke
 run, it keeps none. The `readings-directory` output names their directory, as `<unit>/first.json` and
 `<unit>/second.json`.
 
+## Image scans
+
+`scan-image` scans a pushed container image for known vulnerabilities, for the record of a local run. A vulnerability
+scanner is a program that lists the software packages in an image and the published vulnerabilities that affect them.
+`scan-image` runs Grype 0.122.1, Trivy 0.76.2 or both: the versions the Iltero CLI reads. A platform image is the image
+built for one platform, an operating system and CPU architecture such as `linux/amd64`.
+
+The action runs in four steps:
+
+1. It checks the event and its inputs, and that the runner has skopeo, the tool that copies the image.
+2. It downloads each scanner and checks it against a pinned checksum.
+3. It copies the image from its registry by its digest, with all its platforms, then copies each platform image into
+   a folder of its own.
+4. It downloads each scanner's vulnerability database, then scans each platform image offline. The scanners run with
+   fixed settings and a scrubbed environment.
+
+| Input | Meaning |
+| --- | --- |
+| `image` | Required. The pushed image by its digest: `repository@sha256:<digest>`. The repository starts with its registry's host, such as `ghcr.io/owner/app`. |
+| `platforms` | Required. The platforms to scan, separated by commas with no spaces, as `docker buildx build --platform` takes them. List every platform the build pushed. |
+| `scanners` | Required. `grype`, `trivy` or `grype,trivy`. |
+| `registry-username`, `registry-password` | The user name and the password or token that read the image from its registry. Give both, or leave both empty for an image anyone can read. |
+
+Each output except `scans-directory` goes to the `record-image` input of the same name, at the `plan` stage.
+
+| Output | What it holds |
+| --- | --- |
+| `scanner-reports` | One report of each scanner for each platform image, one per line: the scanner, a space, then the report's path. |
+| `scanner-package-lists` | The package list Grype wrote beside each of its reports, one path per line. Empty when Grype did not run. |
+| `vulnerability-database-metadata` | The metadata file of Trivy's vulnerability database. Empty when Trivy did not run. |
+| `java-database-metadata` | The metadata file of Trivy's Java database. Empty when Trivy did not run. |
+| `image-layout` | The folder that holds the image with all its platforms, as the registry holds it, in the Open Container Initiative (OCI) image layout. `record-image` takes it in place of `image-index`. |
+| `scans-directory` | The folder that holds the reports, the package lists and the database metadata files, and nothing else. |
+
+`record-image` also takes `vulnerability-database-age-limit-days`: how many days old, from 1 to 30, a scanner's
+vulnerability database may be. When it is empty, the CLI records that no limit was set, and the assertion that the
+scans found no critical or high vulnerability can fail but never pass.
+
+To require a Grype scan of every platform image, set `assertions.image_scanner_requirements` in `.iltero/config.yml`
+to `[{any_of: [grype]}]`.
+
+The record keeps a shorter copy of each scan file, which the CLI writes. `scan-image` uploads no artifact. To keep the
+scanners' own files, upload `scans-directory`. In a public repository, anyone can download that artifact while GitHub
+keeps it, and the reports list the image's vulnerabilities.
+
+```yaml
+- id: scan
+  uses: ilterohq/iltero-actions/scan-image@0000000000000000000000000000000000000000 # v0.3.0
+  with:
+    image: ${{ needs.build.outputs.pushed }}
+    platforms: linux/amd64,linux/arm64
+    scanners: grype
+    registry-username: ${{ github.actor }}
+    registry-password: ${{ secrets.GITHUB_TOKEN }}
+- uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+- uses: ilterohq/iltero-actions/record-image@0000000000000000000000000000000000000000 # v0.3.0
+  with:
+    stage: plan
+    image: ${{ needs.build.outputs.image }}
+    build-metadata: ${{ runner.temp }}/build/metadata.json
+    image-layout: ${{ steps.scan.outputs.image-layout }}
+    scanner-reports: ${{ steps.scan.outputs.scanner-reports }}
+    scanner-package-lists: ${{ steps.scan.outputs.scanner-package-lists }}
+    vulnerability-database-age-limit-days: 7
+    fail-on-failed-assertions: false
+```
+
+`examples/image/build.yml` shows the whole workflow. With Trivy, also give `record-image` the
+`vulnerability-database-metadata` and `java-database-metadata` outputs.
+
 ## Image deployment
 
 `record-image` records a deployment of an image in three stages, into one record: `pre_deploy` before the deployment,
@@ -218,6 +288,21 @@ from `pre_deploy`, that job downloads the records artifact of the earlier job an
 
 The readings of the workload can hold secret values, such as a container's environment. Keep them in
 `$RUNNER_TEMP`, and do not upload them. The record keeps only a redacted copy.
+
+## Image record check
+
+In a local run, `record-image` verifies the unit's record after each stage, with `iltero record verify`. A local run is
+a run in a project not linked to Iltero Platform, or any run on a pull request. The CLI confirms that the record is
+consistent with itself and with the files it cites. This happens whenever the stage wrote the record, whatever the
+stage's result. The job summary's details show the CLI's output under `<unit>: record verify`. When the record
+verifies, the output ends with notes on the image's vulnerability scans, such as the age of the oldest vulnerability
+database, the age limit and who set it.
+
+When the record does not verify, or the CLI cannot read it, the job summary reads `record does not verify` or
+`record unreadable`, and the step fails.
+
+In a tracked run, `record-image` does not verify the record. After the run ends, verify it with the `verify` action,
+giving the run statement in its `run-statement` input.
 
 ## Verify records
 
@@ -278,6 +363,15 @@ project that uses the hosted Iltero Platform needs no operator trust file.
   job at the `plan` stage, in a project linked to Iltero Platform. The step downloads Trivy and Checkov, the scanners
   the Iltero CLI pins, in every job. Behind a proxy, set `HTTPS_PROXY`. When the proxy presents its own certificate,
   also set `SSL_CERT_FILE` or `SSL_CERT_DIR`.
+- **A Linux runner, X64 or ARM64, with skopeo 1.6 or later and `/usr/bin/setsid`**, in a job that uses `scan-image`.
+  Install skopeo from the runner's system packages, for example with `apt-get install skopeo`. The action looks for it
+  only in `/usr/bin` and `/bin`, not in the job's `PATH`. `setsid` comes with the `util-linux` package. The step stops
+  when either program is missing.
+- **Network access to `github.com`, the image's registry and the scanners' database servers** in a job that uses
+  `scan-image`. It downloads the scanners from their releases on `github.com`, and each scanner downloads its
+  vulnerability database. Behind a proxy, set the same variables as above.
+- **Read access to the image's registry** in a job that uses `scan-image`, for an image that is not public. For the
+  GitHub container registry, grant `packages: read` and give the job's token as `registry-password`.
 
 `preview` needs only `contents: read`. With `registry-host` set, it also needs `id-token: write`, because
 `terraform init` downloads private modules with the job's GitHub identity token. The project must then be linked to
