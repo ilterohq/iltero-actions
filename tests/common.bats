@@ -32,3 +32,29 @@ setup() {
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"RUNNER_TEMP is not set. Run this action inside a GitHub Actions job."* ]]
 }
+
+@test "an output of several lines is written between two lines of a random delimiter" {
+  write_lines_output reports "grype a.json" "trivy b.json"
+  write_lines_output reports "grype c.json"
+  local first second
+  first="$(sed -n 1p "${GITHUB_OUTPUT}")"
+  second="$(sed -n 5p "${GITHUB_OUTPUT}")"
+  [[ "${first}" =~ ^reports\<\<iltero-[0-9a-f]{32}$ ]]
+  [[ "${second}" =~ ^reports\<\<iltero-[0-9a-f]{32}$ ]]
+  [ "${first}" != "${second}" ]
+  [ "$(sed -n 2,4p "${GITHUB_OUTPUT}")" = "$(printf '%s\n' "grype a.json" "trivy b.json" "${first#reports<<}")" ]
+}
+
+@test "an output of no lines is empty" {
+  write_lines_output reports
+  [ "$(wc -l < "${GITHUB_OUTPUT}")" -eq 2 ]
+}
+
+@test "an output line that holds a line break is refused, and nothing is written" {
+  run write_lines_output reports "a.json" $'b.json\nother=value'
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"A line of output 'reports' holds a line break, or is the output's delimiter."* ]]
+  run write_lines_output reports $'a.json\r'
+  [ "${status}" -eq 1 ]
+  [ ! -s "${GITHUB_OUTPUT}" ]
+}
