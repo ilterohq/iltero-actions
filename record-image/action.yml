@@ -61,7 +61,14 @@ inputs:
   image-index:
     description: >-
       Plan only. The image's index, exactly as the registry holds it. Required unless build-metadata says the image was
-      pushed as one manifest.
+      pushed as one manifest, or image-layout is given. Give image-index or image-layout, not both.
+    required: false
+    default: ""
+  image-layout:
+    description: >-
+      Plan only, in a local run. The folder that holds the image with all its platforms, in the Open Container
+      Initiative (OCI) image layout: scan-image's image-layout output. It takes the place of image-index, and lets the
+      CLI tie each Trivy report to its platform image.
     required: false
     default: ""
   attestation:
@@ -75,11 +82,36 @@ inputs:
     description: Plan only. Test reports in JUnit XML, one path per line.
     required: false
     default: ""
-  scan-reports:
+  scanner-reports:
     description: >-
-      Plan only. Reports of scanners, tools that check an image for known vulnerabilities. Scan the pushed image, read
-      from its registry by its digest. One per line: the scanner (trivy or grype), a space, then the path of its JSON
-      report. For an image built for several CPU architectures, give one report for each architecture.
+      Plan only, in a local run. Reports of scanners, tools that check an image for known vulnerabilities: scan-image's
+      scanner-reports output. One per line: the scanner (grype or trivy), a space, then the path of its JSON report.
+      One report of each scanner for each platform image.
+    required: false
+    default: ""
+  scanner-package-lists:
+    description: >-
+      Plan only, in a local run. The package list Grype wrote beside each of its reports, one path per line:
+      scan-image's scanner-package-lists output.
+    required: false
+    default: ""
+  vulnerability-database-metadata:
+    description: >-
+      Plan only, in a local run. The metadata file of the vulnerability database Trivy used, which states when the
+      database was built: scan-image's vulnerability-database-metadata output.
+    required: false
+    default: ""
+  java-database-metadata:
+    description: >-
+      Plan only, in a local run. The metadata file of the Java database Trivy used: scan-image's
+      java-database-metadata output.
+    required: false
+    default: ""
+  vulnerability-database-age-limit-days:
+    description: >-
+      Plan only, in a local run. How many days old, from 1 to 30, a scanner's vulnerability database may be. When it is
+      empty, the CLI records that no limit was set, and the assertion that the scans found no critical or high
+      vulnerability can fail but never pass.
     required: false
     default: ""
   cluster-id:
@@ -204,9 +236,14 @@ runs:
         UNIT: ${{ inputs.unit }}
         BUILD_METADATA: ${{ inputs.build-metadata }}
         IMAGE_INDEX: ${{ inputs.image-index }}
+        IMAGE_LAYOUT: ${{ inputs.image-layout }}
         ATTESTATION: ${{ inputs.attestation }}
         TEST_REPORTS: ${{ inputs.test-reports }}
-        SCAN_REPORTS: ${{ inputs.scan-reports }}
+        SCANNER_REPORTS: ${{ inputs.scanner-reports }}
+        SCANNER_PACKAGE_LISTS: ${{ inputs.scanner-package-lists }}
+        VULNERABILITY_DATABASE_METADATA: ${{ inputs.vulnerability-database-metadata }}
+        JAVA_DATABASE_METADATA: ${{ inputs.java-database-metadata }}
+        VULNERABILITY_DATABASE_AGE_LIMIT_DAYS: ${{ inputs.vulnerability-database-age-limit-days }}
         CLUSTER_ID: ${{ inputs.cluster-id }}
         WORKLOAD_BEFORE_PODS_LISTING: ${{ inputs.workload-before-pods-listing }}
         PODS: ${{ inputs.pods }}

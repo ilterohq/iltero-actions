@@ -3,8 +3,9 @@
 # The reference workflows under examples/ are what repository owners copy.
 # Every action, input and output they use must exist.
 
-# The tests match the examples' expressions and shell text as written.
-# shellcheck disable=SC2016
+# The tests match the examples' expressions and shell text as written,
+# including lines that end in a backslash.
+# shellcheck disable=SC1003,SC2016
 
 load test_helper
 
@@ -428,23 +429,10 @@ job_outputs() {
   done
 }
 
-@test "only the image build example with no account has a scan job output, which says whether the report was kept" {
-  [ "$(job_outputs "${REPO_ROOT}/examples/image/build.yml" scan)" = "report-kept: " ]
-  [ -z "$(job_outputs "${REPO_ROOT}/examples/image/tracked-build.yml" scan)" ]
-  [ -z "$(job_outputs "${REPO_ROOT}/examples/image/build.yml" record)" ]
-}
-
 @test "each image build example's build job may only read the source and push the image" {
   local example
   for example in $(build_examples); do
     [ "$(job_permissions "${example}" build)" = "$(printf '%s\n' 'contents: read' 'packages: write')" ]
-  done
-}
-
-@test "each image build example's scanner may only pull the image, and holds no identity token" {
-  local example
-  for example in $(build_examples); do
-    [ "$(job_permissions "${example}" scan)" = "packages: read" ]
   done
 }
 
@@ -456,10 +444,6 @@ job_outputs() {
   local example="${REPO_ROOT}/examples/image/tracked-build.yml"
   [ "$(grep -c '^          store-records: true$' "${example}")" -eq 1 ]
   [ "$(job_actions "${example}" record | grep -v '^actions/' | tr '\n' ' ')" = "ilterohq/iltero-actions/setup aws-actions/configure-aws-credentials ilterohq/iltero-actions/record-image ilterohq/iltero-actions/close " ]
-}
-
-@test "in the image build example with no account, the record job may only read the repository, and gets no identity token" {
-  [ "$(job_permissions "${REPO_ROOT}/examples/image/build.yml" record)" = "contents: read" ]
 }
 
 # Prints the actions one job of a workflow uses, one per line, without their commits.
@@ -487,33 +471,6 @@ step_script() {
   ' "$1"
 }
 
-# Puts a stand-in trivy first on PATH. It logs its arguments to TRIVY_LOG, one
-# call per line, and fails a call that names the image in TRIVY_FAILS_ON.
-fake_trivy() {
-  mkdir -p "${BATS_TEST_TMPDIR}/bin"
-  cat > "${BATS_TEST_TMPDIR}/bin/trivy" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "${TRIVY_LOG}"
-[[ " $* " != *" ${TRIVY_FAILS_ON:-none} "* ]]
-SH
-  chmod +x "${BATS_TEST_TMPDIR}/bin/trivy"
-  export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" TRIVY_LOG="${BATS_TEST_TMPDIR}/trivy.log"
-  : > "${TRIVY_LOG}"
-}
-
-@test "each image build example runs the scanner only in the scan job, and Iltero only in the record job" {
-  local example
-  for example in $(build_examples); do
-    job_actions "${example}" scan | grep -q '^aquasecurity/setup-trivy$'
-    job_lines "${example}" scan | grep -q 'trivy image '
-    ! job_actions "${example}" build | grep -qE 'trivy|iltero' || false
-    ! job_actions "${example}" scan | grep -q 'iltero' || false
-    ! job_actions "${example}" record | grep -q 'trivy' || false
-    ! job_lines "${example}" build | grep -q 'trivy image ' || false
-    ! job_lines "${example}" record | grep -q 'trivy image ' || false
-  done
-}
-
 @test "each image build example builds for the architectures IMAGE_PLATFORMS lists, and names them nowhere else" {
   local example
   for example in $(build_examples); do
@@ -523,7 +480,7 @@ SH
   done
 }
 
-@test "each image build example checks IMAGE_PLATFORMS first, and refuses a list it would not build and scan as written" {
+@test "each image build example checks IMAGE_PLATFORMS first, and refuses a list it would not build as written" {
   local example script list
   for example in $(build_examples); do
     [ "$(job_lines "${example}" build | awk '/^      - / { print; exit }')" = '      - name: Check the architectures to build' ]
@@ -541,175 +498,75 @@ SH
   done
 }
 
-# Writes an image index like the one buildx pushes: one image for each of
-# linux/amd64, linux/arm64 (with the variant v8, which IMAGE_PLATFORMS need not
-# name), linux/arm/v6 and linux/arm/v7, and two attestation manifests, whose
-# platform is unknown/unknown. Prints the reference of the pushed index.
-image_index() {
-  mkdir -p "${BATS_TEST_TMPDIR}/build"
-  cat > "${BATS_TEST_TMPDIR}/build/index.json" <<JSON
-{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [
-  {"digest": "sha256:$(printf 'a%.0s' {1..64})", "platform": {"os": "linux", "architecture": "amd64"}},
-  {"digest": "sha256:$(printf 'b%.0s' {1..64})", "platform": {"os": "linux", "architecture": "arm64", "variant": "v8"}},
-  {"digest": "sha256:$(printf 'f%.0s' {1..64})", "platform": {"os": "linux", "architecture": "arm", "variant": "v6"}},
-  {"digest": "sha256:$(printf 'c%.0s' {1..64})", "platform": {"os": "linux", "architecture": "arm", "variant": "v7"}},
-  {"digest": "sha256:$(printf 'd%.0s' {1..64})", "platform": {"os": "unknown", "architecture": "unknown"},
-   "annotations": {"vnd.docker.reference.type": "attestation-manifest"}},
-  {"digest": "sha256:$(printf 'e%.0s' {1..64})", "platform": {"os": "unknown", "architecture": "unknown"},
-   "annotations": {"vnd.docker.reference.type": "attestation-manifest"}}
-]}
-JSON
-  pushed_index
-}
-
-# Prints the reference of the index in the build folder, by the file's digest.
-pushed_index() {
-  printf 'ghcr.io/o/r@sha256:%s' "$(sha256sum "${BATS_TEST_TMPDIR}/build/index.json" | cut -d' ' -f1)"
-}
-
-# The image of one architecture in the index image_index writes.
-indexed_image() {
-  printf 'ghcr.io/o/r@sha256:%s' "$(printf "${1}%.0s" {1..64})"
-}
-
-@test "each image build example finds the image of each architecture in the pushed image's index, never an attestation manifest" {
-  local example script pushed
-  pushed="$(image_index)"
+@test "no image build example has a scan job, and only the build job has outputs" {
+  local example
   for example in $(build_examples); do
-    script="$(step_script "${example}" 'Find the image of each architecture')"
-    [ -n "${script}" ]
-    RUNNER_TEMP="${BATS_TEST_TMPDIR}" IMAGE_PLATFORMS=linux/amd64,linux/arm64,linux/arm/v7,linux/arm64/v8 PUSHED="${pushed}" \
-      run bash -eo pipefail -c "${script}"
-    [ "${status}" -eq 0 ]
-    [ "$(cat "${BATS_TEST_TMPDIR}/images.txt")" = "$(printf '%s\n' "linux/amd64 $(indexed_image a)" \
-      "linux/arm64 $(indexed_image b)" "linux/arm/v7 $(indexed_image c)" "linux/arm64/v8 $(indexed_image b)")" ]
-    job_lines "${example}" scan | grep -qxF '          PUSHED: ${{ needs.build.outputs.pushed }}'
-    # The scan job reads the index the build job read from the registry, the one the record keeps.
-    job_lines "${example}" scan | grep -A2 'actions/download-artifact@' | grep -qxF '          name: image-build'
+    [ -z "$(job_lines "${example}" scan)" ]
+    [ -z "$(job_outputs "${example}" record)" ]
   done
 }
 
-@test "each image build example stops unless the index lists exactly one image for an architecture" {
-  local example script platform pushed
-  pushed="$(image_index)"
-  for example in $(build_examples); do
-    script="$(step_script "${example}" 'Find the image of each architecture')"
-    # linux/arm names two images, linux/arm/v5 and linux/s390x none, unknown/unknown only attestation manifests.
-    for platform in linux/arm linux/arm/v5 linux/s390x unknown/unknown; do
-      RUNNER_TEMP="${BATS_TEST_TMPDIR}" IMAGE_PLATFORMS="linux/amd64,${platform}" PUSHED="${pushed}" \
-        run bash -eo pipefail -c "${script}"
-      [ "${status}" -eq 1 ] || { echo "accepted '${platform}'"; false; }
-      [[ "${output}" == *"::error::The image's index must list exactly one image for ${platform}."* ]] || false
-    done
-  done
+@test "in the image build example with no account, the record job may only read the repository and the image, and gets no identity token" {
+  [ "$(job_permissions "${REPO_ROOT}/examples/image/build.yml" record)" = "$(printf '%s\n' 'contents: read' 'packages: read')" ]
 }
 
-@test "each image build example stops when the build pushed a single image rather than an index" {
-  local example script
-  mkdir -p "${BATS_TEST_TMPDIR}/build"
-  for example in $(build_examples); do
-    script="$(step_script "${example}" 'Find the image of each architecture')"
-    printf '%s' '{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json", "layers": []}' \
-      > "${BATS_TEST_TMPDIR}/build/index.json"
-    RUNNER_TEMP="${BATS_TEST_TMPDIR}" IMAGE_PLATFORMS=linux/amd64 PUSHED="$(pushed_index)" run bash -eo pipefail -c "${script}"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"::error::The build pushed a single image, not an index. Keep the provenance attestation that Docker Buildx adds by default, or list more than one platform in IMAGE_PLATFORMS."* ]] || false
-    [ ! -e "${BATS_TEST_TMPDIR}/images.txt" ]
-  done
+@test "the image build example with no account scans the pushed image with scan-image, keeps the scanners' files, then records the image" {
+  local example="${REPO_ROOT}/examples/image/build.yml"
+  [ "$(job_actions "${example}" record | tr '\n' ' ')" = "actions/checkout actions/download-artifact ilterohq/iltero-actions/scan-image actions/upload-artifact ilterohq/iltero-actions/setup ilterohq/iltero-actions/record-image " ]
+  [ "$(iltero_steps "${example}" | grep ' scan-image ')" = "scan scan-image  image platforms scanners registry-username registry-password" ]
+  job_lines "${example}" record | grep -qxF '          image: ${{ needs.build.outputs.pushed }}'
+  job_lines "${example}" record | grep -qxF '          platforms: ${{ env.IMAGE_PLATFORMS }}'
+  job_lines "${example}" record | grep -qxF '          registry-password: ${{ secrets.GITHUB_TOKEN }}'
+  # The scanners' own files are kept as long as the record: the repository's setting decides both.
+  job_lines "${example}" record | grep -A3 'actions/upload-artifact@' | grep -qxF '          path: ${{ steps.scan.outputs.scans-directory }}'
+  ! job_lines "${example}" record | grep -A4 'actions/upload-artifact@' | grep -q 'retention-days:' || false
 }
 
-@test "each image build example stops when the index the build job kept does not match the pushed image's digest" {
-  local example script
-  image_index > /dev/null
-  for example in $(build_examples); do
-    script="$(step_script "${example}" 'Find the image of each architecture')"
-    RUNNER_TEMP="${BATS_TEST_TMPDIR}" IMAGE_PLATFORMS=linux/amd64 PUSHED="ghcr.io/o/r@sha256:$(printf '0%.0s' {1..64})" \
-      run bash -eo pipefail -c "${script}"
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *"::error::The index the build job kept does not match the digest of the pushed image."* ]] || false
-    [ ! -e "${BATS_TEST_TMPDIR}/images.txt" ]
+@test "the image build example with no account gives record-image the image's layout and every scan file scan-image names" {
+  local example="${REPO_ROOT}/examples/image/build.yml" output
+  for output in image-layout scanner-reports scanner-package-lists; do
+    grep -qxF "          ${output}: \${{ steps.scan.outputs.${output} }}" "${example}"
   done
+  ! grep -q 'image-index:' "${example}" || false
 }
 
-@test "each image build example keeps one Trivy report for each architecture, of that architecture's image" {
-  local example script
-  fake_trivy
-  for example in $(build_examples); do
-    script="$(step_script "${example}" 'Scan each architecture')"
-    [ -n "${script}" ]
-    printf '%s\n' "linux/amd64 $(indexed_image a)" "linux/arm/v7 $(indexed_image c)" > "${BATS_TEST_TMPDIR}/images.txt"
-    : > "${TRIVY_LOG}"
-    RUNNER_TEMP="${BATS_TEST_TMPDIR}" run bash -eo pipefail -c "${script}"
-    [ "${status}" -eq 0 ]
-    [ "$(cat "${TRIVY_LOG}")" = "$(printf '%s\n' \
-      "image --format json --output ${BATS_TEST_TMPDIR}/scan/trivy-linux-amd64.json $(indexed_image a)" \
-      "image --format json --output ${BATS_TEST_TMPDIR}/scan/trivy-linux-arm-v7.json $(indexed_image c)")" ]
-    job_lines "${example}" scan | grep -qxF '          path: ${{ runner.temp }}/scan'
-  done
+@test "the image build example with no account sets the database age limit in plain sight, and has no severity gate of its own" {
+  local example="${REPO_ROOT}/examples/image/build.yml"
+  grep -qx '  VULNERABILITY_DATABASE_AGE_LIMIT_DAYS: 7' "${example}"
+  grep -qxF '          vulnerability-database-age-limit-days: ${{ env.VULNERABILITY_DATABASE_AGE_LIMIT_DAYS }}' "${example}"
+  ! grep -qE 'FAIL_ON_SCAN_SEVERITIES|--exit-code|trivy image|grype ' "${example}" || false
 }
 
-@test "each image build example keeps no reports when the scan of one architecture fails" {
-  local example script
-  fake_trivy
-  for example in $(build_examples); do
-    script="$(step_script "${example}" 'Scan each architecture')"
-    printf '%s\n' "linux/amd64 $(indexed_image a)" "linux/arm64 $(indexed_image b)" > "${BATS_TEST_TMPDIR}/images.txt"
-    : > "${TRIVY_LOG}"
-    TRIVY_FAILS_ON="$(indexed_image a)" RUNNER_TEMP="${BATS_TEST_TMPDIR}" run bash -eo pipefail -c "${script}"
-    [ "${status}" -ne 0 ]
-    [ "$(wc -l < "${TRIVY_LOG}")" -eq 1 ]
-    # The step fails before the upload, which has no condition of its own, so the record job of the example with no account does not run.
-    ! job_lines "${example}" scan | grep -B2 -A1 'actions/upload-artifact@' | grep -q '^        if:' || false
-    [ "$(job_lines "${example}" scan | grep -n -m1 '      - name: Scan each architecture' | cut -d: -f1)" -lt "$(job_lines "${example}" scan | grep -n -m1 'actions/upload-artifact@' | cut -d: -f1)" ]
-  done
-}
-
-@test "each image build example gives record-image the report of each architecture, one per line" {
-  local example script delimiter
-  for example in $(build_examples); do
-    script="$(step_script "${example}" 'List the scan report of each architecture')"
-    [ -n "${script}" ]
-    : > "${BATS_TEST_TMPDIR}/output"
-    RUNNER_TEMP=/tmp/runner IMAGE_PLATFORMS=linux/amd64,linux/arm64 GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/output" \
-      run bash -eo pipefail -c "${script}"
-    [ "${status}" -eq 0 ]
-    delimiter="$(head -1 "${BATS_TEST_TMPDIR}/output")"
-    [[ "${delimiter}" =~ ^lines\<\<[0-9a-f]{32}$ ]] || false
-    [ "$(cat "${BATS_TEST_TMPDIR}/output")" = "$(printf '%s\n' "${delimiter}" \
-      'trivy /tmp/runner/scan/trivy-linux-amd64.json' 'trivy /tmp/runner/scan/trivy-linux-arm64.json' "${delimiter#lines<<}")" ]
-    grep -B1 'name: List the scan report of each architecture' "${example}" | grep -qx '      - id: scan-reports'
-    grep -qxF '          scan-reports: ${{ steps.scan-reports.outputs.lines }}' "${example}"
-  done
-}
-
-@test "the tracked image build example records the image after the build and scan, then closes the build run of that application" {
+@test "the tracked image build example runs no scanner" {
   local example="${REPO_ROOT}/examples/image/tracked-build.yml"
-  grep -qE '^    needs: \[build, scan\]$' "${example}"
+  ! grep -qiE 'scan-image|scanner|trivy|grype' "${example}" || false
+}
+
+@test "the tracked image build example records the image after the build, then closes the build run of that application" {
+  local example="${REPO_ROOT}/examples/image/tracked-build.yml"
+  job_lines "${example}" record | grep -qxF '    needs: build'
   [ "$(job_actions "${example}" record | grep '^ilterohq/' | tr '\n' ' ')" = "ilterohq/iltero-actions/setup ilterohq/iltero-actions/record-image ilterohq/iltero-actions/close " ]
   [ "$(grep -cE '^          application: \$\{\{ env\.APPLICATION \}\}$' "${example}")" -eq 2 ]
 }
 
-@test "the image build example with no account records the image after the build and scan, with no application, server, run or artifact store" {
+@test "the image build example with no account records the image after the build, with no application, server, run or artifact store" {
   local example="${REPO_ROOT}/examples/image/build.yml"
-  grep -qE '^    needs: \[build, scan\]$' "${example}"
-  [ "$(job_actions "${example}" record | grep '^ilterohq/' | tr '\n' ' ')" = "ilterohq/iltero-actions/setup ilterohq/iltero-actions/record-image " ]
+  job_lines "${example}" record | grep -qxF '    needs: build'
   ! grep -qE 'application:|APPLICATION|ILTERO_API_URL|id-token|store-records:' "${example}" || false
 }
 
-@test "each image build example reads the index of the pushed image by its digest" {
-  local example
-  for example in $(build_examples); do
-    grep -qF 'docker buildx imagetools inspect --raw "${PUSHED}"' "${example}"
-    grep -qF 'echo "pushed=${repository}@${digest}"' "${example}"
-  done
+@test "the tracked image build example records the index it read from the registry by the pushed digest" {
+  local example="${REPO_ROOT}/examples/image/tracked-build.yml"
+  grep -qF 'docker buildx imagetools inspect --raw "${PUSHED}"' "${example}"
+  grep -qF 'image-index: ${{ runner.temp }}/build/index.json' "${example}"
 }
 
-@test "each image build example records the files its build and scan jobs wrote" {
+@test "each image build example records the build's metadata, which the build job passes to the record job" {
   local example
   for example in $(build_examples); do
+    grep -qF 'echo "pushed=${repository}@${digest}"' "${example}"
     grep -qF 'build-metadata: ${{ runner.temp }}/build/metadata.json' "${example}"
-    grep -qF 'image-index: ${{ runner.temp }}/build/index.json' "${example}"
-    [ "$(grep -cE '^          name: image-(build|scan)$' "${example}")" -eq 5 ]
+    [ "$(grep -cE '^          name: image-build$' "${example}")" -eq 2 ]
   done
 }
 
@@ -728,7 +585,7 @@ indexed_image() {
 }
 
 @test "the image build example with no account checks the build as advice, since a local run cannot confirm its commit" {
-  grep -A7 'iltero-actions/record-image@' "${REPO_ROOT}/examples/image/build.yml" | grep -qx '          fail-on-failed-assertions: false'
+  grep -A10 'iltero-actions/record-image@' "${REPO_ROOT}/examples/image/build.yml" | grep -qx '          fail-on-failed-assertions: false'
   [ "$(grep -c '^          fail-on-failed-assertions: false$' "${REPO_ROOT}/examples/image/build.yml")" -eq 1 ]
 }
 
@@ -743,60 +600,6 @@ indexed_image() {
     grep -qxF '          [[ -z "${GIT_AUTH_TOKEN}" ]] || source_access=(--secret "id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN")' "${example}"
     [ "$(grep -c -- '--secret' "${example}")" -eq 1 ]
   done
-}
-
-@test "the tracked image build example scans each architecture once and never stops on findings, since Iltero Platform decides" {
-  local example="${REPO_ROOT}/examples/image/tracked-build.yml"
-  [ "$(grep -c 'trivy image ' "${example}")" -eq 1 ]
-  ! grep -qE 'FAIL_ON_SCAN_SEVERITIES|--exit-code' "${example}" || false
-}
-
-@test "the image build example with no account stops the workflow on findings at the chosen severities, in any architecture, after the reports are kept" {
-  local example="${REPO_ROOT}/examples/image/build.yml" gate
-  grep -qE '^  FAIL_ON_SCAN_SEVERITIES: [A-Z,]*$' "${example}"
-  # The reports' scan never stops the job; the last step of the scan job does.
-  ! step_script "${example}" 'Scan each architecture' | grep -q -- '--exit-code' || false
-  [ "$(job_lines "${example}" scan | awk '/^      - / { last = $0 } END { print last }')" = '      - name: Stop on vulnerabilities at the chosen severities' ]
-  grep -A1 'name: Stop on vulnerabilities at the chosen severities' "${example}" | grep -qxF "        if: \${{ env.FAIL_ON_SCAN_SEVERITIES != '' }}"
-  gate="$(step_script "${example}" 'Stop on vulnerabilities at the chosen severities')"
-  [ -n "${gate}" ]
-  fake_trivy
-  printf '%s\n' "linux/amd64 $(indexed_image a)" "linux/arm64 $(indexed_image b)" > "${BATS_TEST_TMPDIR}/images.txt"
-  # Every architecture's image is checked, vulnerabilities only, with the databases the reports were read with.
-  RUNNER_TEMP="${BATS_TEST_TMPDIR}" FAIL_ON_SCAN_SEVERITIES=CRITICAL,HIGH run bash -eo pipefail -c "${gate}"
-  [ "${status}" -eq 0 ]
-  [ "$(cat "${TRIVY_LOG}")" = "$(printf '%s\n' \
-    "image --scanners vuln --severity CRITICAL,HIGH --exit-code 1 --skip-db-update --skip-java-db-update $(indexed_image a)" \
-    "image --scanners vuln --severity CRITICAL,HIGH --exit-code 1 --skip-db-update --skip-java-db-update $(indexed_image b)")" ]
-  # A finding in one architecture fails the step, after every architecture is checked.
-  : > "${TRIVY_LOG}"
-  TRIVY_FAILS_ON="$(indexed_image a)" RUNNER_TEMP="${BATS_TEST_TMPDIR}" FAIL_ON_SCAN_SEVERITIES=CRITICAL \
-    run bash -eo pipefail -c "${gate}"
-  [ "${status}" -eq 1 ]
-  [ "$(wc -l < "${TRIVY_LOG}")" -eq 2 ]
-}
-
-@test "the image build example with no account refuses a severity list that Trivy would not read as written" {
-  local example="${REPO_ROOT}/examples/image/build.yml" check list
-  [ "$(awk '/^  scan:$/ { inside = 1; next } /^  [a-z-]+:$/ { inside = 0 } inside && /^      - / { print; exit }' "${example}")" = '      - name: Check the severities that stop the workflow' ]
-  check="$(awk '/name: Check the severities that stop the workflow/ { inside = 1; next } inside && /^        run: \|$/ { body = 1; next } body && /^      - / { exit } body { sub(/^          /, ""); print }' "${example}")"
-  for list in "" CRITICAL CRITICAL,HIGH UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL; do
-    FAIL_ON_SCAN_SEVERITIES="${list}" run bash -euo pipefail -c "${check}"
-    [ "${status}" -eq 0 ] || { echo "refused '${list}'"; false; }
-  done
-  for list in CRITCAL "CRITICAL, HIGH" critical "CRITICAL," ",HIGH" "HIGH;CRITICAL"; do
-    FAIL_ON_SCAN_SEVERITIES="${list}" run bash -euo pipefail -c "${check}"
-    [ "${status}" -eq 1 ] || { echo "accepted '${list}'"; false; }
-    [[ "${output}" == *"::error::FAIL_ON_SCAN_SEVERITIES must be empty"* ]] || false
-  done
-}
-
-@test "the image build example with no account records the image also when the scan stopped the workflow, once the reports are kept" {
-  job_lines "${REPO_ROOT}/examples/image/build.yml" record \
-    | grep -qxF "    if: \${{ !cancelled() && needs.build.result == 'success' && needs.scan.outputs.report-kept == 'true' }}"
-  job_lines "${REPO_ROOT}/examples/image/build.yml" scan \
-    | grep -qxF "      report-kept: \${{ steps.report.outcome == 'success' }}"
-  grep -A1 '^      - id: report$' "${REPO_ROOT}/examples/image/build.yml" | grep -q 'uses: actions/upload-artifact@'
 }
 
 @test "each image build example records the build's plan stage" {
@@ -1064,24 +867,14 @@ step_named() {
 @test "the own-Terraform example with no account gives the plan stage both scan reports, and no other stage any" {
   local example="${REPO_ROOT}/examples/iac/own-terraform.yml"
   run awk '/^          stage: plan$/ { inside = 1; next } inside && /^      - / { exit } inside' "${example}"
-  [[ "${output}" == *'          scan-reports: |'$'\n''            checkov ${{ runner.temp }}/network-checkov.json'$'\n''            trivy ${{ runner.temp }}/network-trivy.json'* ]]
-  [ "$(grep -c 'scan-reports:' "${example}")" -eq 1 ]
+  [[ "${output}" == *'          scanner-reports: |'$'\n''            checkov ${{ runner.temp }}/network-checkov.json'$'\n''            trivy ${{ runner.temp }}/network-trivy.json'* ]]
+  [ "$(grep -c 'scanner-reports:' "${example}")" -eq 1 ]
 }
 
 # In a tracked run, the CLI refuses scanner reports: the run's settings on the server decide which checks run.
 @test "the tracked own-Terraform example runs no scanner and gives record-iac no scan reports" {
   local example="${REPO_ROOT}/examples/iac/tracked-own-terraform.yml"
-  ! grep -qiE 'scan-reports|checkov|trivy' "${example}" || false
-}
-
-@test "every example uses the same Trivy release, and names it at each install" {
-  local installs versions images
-  installs="$(cat "${REPO_ROOT}"/examples/*/*.yml | grep -c 'aquasecurity/setup-trivy@')"
-  versions="$(grep -h -A2 'aquasecurity/setup-trivy@' "${REPO_ROOT}"/examples/*/*.yml | awk '$1 == "version:" { sub(/^v/, "", $2); print $2 }')"
-  [ "$(grep -c . <<< "${versions}")" -eq "${installs}" ]
-  images="$(grep -ho 'aquasec/trivy:[0-9.]*' "${REPO_ROOT}"/examples/*/*.yml | sed 's|.*:||')"
-  [ -n "${images}" ]
-  [[ "$(printf '%s\n%s\n' "${versions}" "${images}" | sort -u)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  ! grep -qiE 'scanner-reports|checkov|trivy' "${example}" || false
 }
 
 @test "the examples that run Checkov or Trivy in a container all use one image of each, named by its version and digest" {

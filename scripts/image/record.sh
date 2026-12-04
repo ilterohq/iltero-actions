@@ -11,7 +11,8 @@
 #   image/record.sh check STAGE    Refuse untrusted events and pull request review events, and on
 #                                  pull_request events any stage but plan; check the stage's name
 #                                  and that setup ran.
-#   image/record.sh run STAGE      Run the CLI's check of STAGE for UNIT; write the job summary.
+#   image/record.sh run STAGE      Run the CLI's check of STAGE for UNIT, then, in a local run,
+#                                  verify the unit's record; write the job summary.
 #
 # Run from the project's directory. In a project linked to the
 # server, the plan stage's check opens or joins the build run of the pipeline
@@ -33,9 +34,16 @@
 #   UNIT                         The unit the image is built from or deployed as.
 #   BUILD_METADATA               The metadata file of `docker buildx build --metadata-file`.
 #   IMAGE_INDEX                  The image's index, exactly as the registry holds it.
+#   IMAGE_LAYOUT                 The image with all its platforms, as an OCI image layout folder.
 #   ATTESTATION                  The build's signed provenance, a Sigstore bundle.
 #   TEST_REPORTS                 JUnit XML test reports, one path per line.
-#   SCAN_REPORTS                 Scan reports, one per line: the scanner's name, a space, the report's path.
+#   SCANNER_REPORTS              Scan reports, one per line: the scanner's name, a space, the report's path.
+#   SCANNER_PACKAGE_LISTS        Grype's package lists, one path per line.
+#   VULNERABILITY_DATABASE_METADATA
+#                                The metadata file of Trivy's vulnerability database.
+#   JAVA_DATABASE_METADATA       The metadata file of Trivy's Java database.
+#   VULNERABILITY_DATABASE_AGE_LIMIT_DAYS
+#                                How many days old, from 1 to 30, a vulnerability database may be.
 #   CLUSTER_ID                   The uid of the cluster's kube-system namespace.
 #   WORKLOAD_BEFORE_PODS_LISTING The workload, read before its pods.
 #   PODS                         The workload's pods.
@@ -60,6 +68,9 @@ readonly SCANNERS=(trivy grype)
 # The CLI's stages record-image records: plan for a build, and the three
 # stages of a deployment.
 readonly STAGES=(plan pre_deploy post_deploy post_verify)
+# The exit codes of `iltero image check` after which the unit's record exists
+# to verify: passed, failed, undecided, or not every required check ran.
+readonly RECORD_WRITTEN_STATUSES=(0 1 3 6)
 
 # Stops unless record-image records STAGE on the job's event.
 check_stage_input() {
@@ -93,23 +104,51 @@ add_file_option() {
   CLI_OPTIONS+=("${option}=${path_value}")
 }
 
-# Adds the CLI's options for the given files to CLI_OPTIONS.
-add_file_options() {
-  add_file_option build-metadata --build-metadata "${BUILD_METADATA:-}"
-  add_file_option image-index --image-index "${IMAGE_INDEX:-}"
-  add_file_option attestation --attestation "${ATTESTATION:-}"
+# Adds the CLI option OPTION for each file that LINES, the value of the input
+# INPUT, names, one per line, to CLI_OPTIONS. Blank lines are skipped.
+add_file_list_options() {
+  local input="$1"
+  local option="$2"
+  local lines="$3"
   local line
   while IFS= read -r line; do
     line="$(trim "${line}")"
     [[ -n "${line}" ]] || continue
-    add_file_option test-reports --test-report "${line}"
-  done <<< "${TEST_REPORTS:-}"
-  add_scan_report_options "${SCAN_REPORTS:-}" "${SCANNERS[@]}"
-  CLI_OPTIONS+=(${SCAN_REPORT_OPTIONS[@]+"${SCAN_REPORT_OPTIONS[@]}"})
+    add_file_option "${input}" "${option}" "${line}"
+  done <<< "${lines}"
+}
+
+# Adds the CLI's options for the given files to CLI_OPTIONS.
+add_file_options() {
+  add_file_option build-metadata --build-metadata "${BUILD_METADATA:-}"
+  add_file_option image-index --image-index "${IMAGE_INDEX:-}"
+  if [[ -n "${IMAGE_LAYOUT:-}" ]]; then
+    require_one_line image-layout "${IMAGE_LAYOUT}"
+    [[ -d "${IMAGE_LAYOUT}" ]] || die "The image-layout input names no folder: '${IMAGE_LAYOUT}'."
+    CLI_OPTIONS+=(--image-layout="${IMAGE_LAYOUT}")
+  fi
+  add_file_option attestation --attestation "${ATTESTATION:-}"
+  add_file_list_options test-reports --test-report "${TEST_REPORTS:-}"
+  add_scanner_report_options "${SCANNER_REPORTS:-}" "${SCANNERS[@]}"
+  CLI_OPTIONS+=(${SCANNER_REPORT_OPTIONS[@]+"${SCANNER_REPORT_OPTIONS[@]}"})
+  add_file_list_options scanner-package-lists --scanner-package-list "${SCANNER_PACKAGE_LISTS:-}"
+  add_file_option vulnerability-database-metadata --vulnerability-database-metadata \
+    "${VULNERABILITY_DATABASE_METADATA:-}"
+  add_file_option java-database-metadata --java-database-metadata "${JAVA_DATABASE_METADATA:-}"
   add_file_option workload-before-pods-listing --workload-before-pods-listing "${WORKLOAD_BEFORE_PODS_LISTING:-}"
   add_file_option pods --pods "${PODS:-}"
   add_file_option pod-owners --pod-owners "${POD_OWNERS:-}"
   add_file_option workload-after-pods-listing --workload-after-pods-listing "${WORKLOAD_AFTER_PODS_LISTING:-}"
+}
+
+# Returns 0 when STATUS, the exit code of `iltero image check`, says the
+# check wrote the unit's record.
+record_written() {
+  local status="$1" written
+  for written in "${RECORD_WRITTEN_STATUSES[@]}"; do
+    [[ "${status}" != "${written}" ]] || return 0
+  done
+  return 1
 }
 
 # Stops unless the inputs STAGE needs are given.
@@ -145,6 +184,7 @@ cmd_run() {
     require_environment_name "${ENVIRONMENT:-}"
   fi
   require_one_line cluster-id "${CLUSTER_ID:-}"
+  require_one_line vulnerability-database-age-limit-days "${VULNERABILITY_DATABASE_AGE_LIMIT_DAYS:-}"
   require_true_or_false fail-on-failed-assertions "${FAIL_ON_FAILED_ASSERTIONS:-}"
   [[ -n "${UNIT:-}" ]] || die "The unit input is required."
   check_unit_name "${UNIT}"
@@ -185,6 +225,8 @@ cmd_run() {
 
   [[ -z "${IMAGE:-}" ]] || CLI_OPTIONS+=(--image="${IMAGE}")
   [[ -z "${CLUSTER_ID:-}" ]] || CLI_OPTIONS+=(--cluster-id="${CLUSTER_ID}")
+  [[ -z "${VULNERABILITY_DATABASE_AGE_LIMIT_DAYS:-}" ]] \
+    || CLI_OPTIONS+=(--vulnerability-database-age-limit-days="${VULNERABILITY_DATABASE_AGE_LIMIT_DAYS}")
   [[ -z "${ENVIRONMENT:-}" ]] || CLI_OPTIONS+=(--environment="${ENVIRONMENT}")
   CLI_OPTIONS+=(--unit="${UNIT}" --out="${out}")
   local as_advice=false
@@ -201,6 +243,7 @@ cmd_run() {
   fi
   local status=0
   check_change_stage image "${work}" "${STAGE}" "${CLI_OPTIONS[@]}" || status=$?
+  local check_status="${status}" verify_error=""
 
   local result details="${work}/details.md"
   result="$(check_result "${status}")"
@@ -216,15 +259,32 @@ cmd_run() {
     local required
     required="$(record_requires_stage "${work}" "${out}" "${UNIT}" "${STAGE}")" || status=$?
     if [[ "${status}" -ne 0 ]]; then
-      result="$(record_scope_failure "${status}")"
+      result="$(record_failure_result "${status}")"
     elif [[ "${required}" == false ]]; then
       result="not required"
+    fi
+  fi
+  if [[ "${linked}" == false ]] && record_written "${check_status}"; then
+    # In a local run, the CLI checks the record and the files it cites. For an
+    # image, its text output ends with notes on the vulnerability scans, such as
+    # the age of the oldest vulnerability database and the age limit. A record
+    # that does not verify cannot back any result it holds, so its failure
+    # decides the step. A tracked run's record is verified against the run
+    # statement the server signs when the run ends.
+    local verify_status=0
+    run_cli_logged "${work}/verify.txt" record verify "${out}/units/${UNIT}" || verify_status=$?
+    if [[ "${verify_status}" -ne 0 ]]; then
+      status="${verify_status}"
+      result="$(record_failure_result "${status}")"
+      verify_error="The CLI could not verify the record of unit '${UNIT}'. Its output above, and in the job summary, says why."
     fi
   fi
   : > "${details}"
   append_details_block "${details}" "${UNIT}: image check, ${STAGE//_/-}" "${work}/${STAGE}.txt"
   [[ ! -f "${work}/in-scope-${STAGE}.txt" ]] \
     || append_details_block "${details}" "${UNIT}: is the ${STAGE//_/-} stage required?" "${work}/in-scope-${STAGE}.txt"
+  [[ ! -f "${work}/verify.txt" ]] \
+    || append_details_block "${details}" "${UNIT}: record verify" "${work}/verify.txt"
   {
     echo "## Iltero image record: $(markdown_escape "${UNIT}"), ${STAGE//_/-}"
     echo
@@ -235,6 +295,7 @@ cmd_run() {
     cat "${details}"
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+  [[ -z "${verify_error}" ]] || exit_with_error "${status}" "${verify_error}"
   [[ "${status}" -eq 0 ]] || exit "${status}"
 }
 
