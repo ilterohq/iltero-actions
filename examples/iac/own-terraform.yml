@@ -133,7 +133,7 @@ jobs:
           unit: network
           plan: ${{ runner.temp }}/network-plan.json
           saved-plan: ${{ runner.temp }}/network.tfplan
-          scan-reports: |
+          scanner-reports: |
             checkov ${{ runner.temp }}/network-checkov.json
             trivy ${{ runner.temp }}/network-trivy.json
       - uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0

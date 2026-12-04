@@ -26,6 +26,8 @@ setup() {
   # A stand-in for the CLI. MARKS/exit-check holds the image check's exit
   # code. The check writes the unit's record. MARKS/in-scope-exit holds the
   # exit code of `record in-scope`, 0 (in scope) when it is not there.
+  # MARKS/verify-exit holds the exit code of `record verify`, 0 when it is not
+  # there.
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
 #!/bin/bash
 echo "iltero $*" >> "${STUB_LOG}"
@@ -37,6 +39,12 @@ case "$1 $2" in
   "record in-scope")
     echo "::warning::scope <answer> for $3"
     [[ ! -e "${MARKS}/in-scope-exit" ]] || exit "$(cat "${MARKS}/in-scope-exit")"
+    exit 0
+    ;;
+  "record verify")
+    echo "trust file: ${ILTERO_OPERATOR_TRUST_FILE:-}" >> "${STUB_LOG}"
+    echo "::warning::notes <on the scans> for $3"
+    [[ ! -e "${MARKS}/verify-exit" ]] || exit "$(cat "${MARKS}/verify-exit")"
     exit 0
     ;;
 esac
@@ -64,6 +72,10 @@ STUB
   echo '<testsuites/>' > junit.xml
   echo '{}' > trivy.json
   echo '{}' > grype.json
+  echo '{}' > grype-packages.json
+  echo '{}' > trivy-database.json
+  echo '{}' > trivy-java-database.json
+  mkdir layout
   echo '{}' > before.json
   echo '{}' > pods.json
   echo '{}' > owners.json
@@ -188,20 +200,20 @@ check_call() {
 
 @test "the given files are passed to the check, each under its own option" {
   BUILD_METADATA=metadata.json IMAGE_INDEX=index.json ATTESTATION=provenance.sigstore.json \
-    TEST_REPORTS=$'junit.xml\n' SCAN_REPORTS=$'trivy trivy.json\ngrype grype.json' run "${RECORD}" run plan
+    TEST_REPORTS=$'junit.xml\n' SCANNER_REPORTS=$'trivy trivy.json\ngrype grype.json' run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   check_call | grep -qx -- "iltero image check --stage=plan --build-metadata=metadata.json --image-index=index.json --attestation=provenance.sigstore.json --test-report=junit.xml --scanner=trivy --scanner-report=trivy.json --scanner=grype --scanner-report=grype.json --image=${IMAGE} --unit=root --out=${RECORDS} --application=api --upload"
 }
 
 @test "a report of one scanner for each architecture is passed to the check, in the order given" {
   echo '{}' > trivy-linux-arm64.json
-  SCAN_REPORTS=$'trivy trivy.json\ntrivy trivy-linux-arm64.json' run "${RECORD}" run plan
+  SCANNER_REPORTS=$'trivy trivy.json\ntrivy trivy-linux-arm64.json' run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   check_call | grep -q -- " --scanner=trivy --scanner-report=trivy.json --scanner=trivy --scanner-report=trivy-linux-arm64.json "
 }
 
 @test "blank lines and spaces around each line of the report lists are skipped" {
-  TEST_REPORTS=$'\n  junit.xml \n\n' SCAN_REPORTS=$'  trivy   trivy.json  \n\n' run "${RECORD}" run plan
+  TEST_REPORTS=$'\n  junit.xml \n\n' SCANNER_REPORTS=$'  trivy   trivy.json  \n\n' run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   check_call | grep -q -- " --test-report=junit.xml --scanner=trivy --scanner-report=trivy.json "
 }
@@ -209,30 +221,58 @@ check_call() {
 @test "a report path that starts with a dash is passed as given" {
   echo '<testsuites/>' > ./-n
   echo '{}' > ./-e
-  TEST_REPORTS='-n' SCAN_REPORTS='trivy -e' run "${RECORD}" run plan
+  TEST_REPORTS='-n' SCANNER_REPORTS='trivy -e' run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   check_call | grep -q -- " --test-report=-n --scanner=trivy --scanner-report=-e "
+}
+
+@test "the scan files of a local run are passed to the check, each under its own option" {
+  LINKED=false APPLICATION="" IMAGE_LAYOUT=layout SCANNER_REPORTS=$'grype grype.json\ntrivy trivy.json' \
+    SCANNER_PACKAGE_LISTS=$'\n grype-packages.json \n' VULNERABILITY_DATABASE_METADATA=trivy-database.json \
+    JAVA_DATABASE_METADATA=trivy-java-database.json VULNERABILITY_DATABASE_AGE_LIMIT_DAYS=7 run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  check_call | grep -qx -- "iltero image check --stage=plan --image-layout=layout --scanner=grype --scanner-report=grype.json --scanner=trivy --scanner-report=trivy.json --scanner-package-list=grype-packages.json --vulnerability-database-metadata=trivy-database.json --java-database-metadata=trivy-java-database.json --image=${IMAGE} --vulnerability-database-age-limit-days=7 --unit=root --out=${RECORDS}"
+}
+
+@test "an empty scan input passes no option to the check" {
+  run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  ! check_call | grep -qE -- '--(image-layout|scanner|scanner-report|scanner-package-list|vulnerability-database-metadata|java-database-metadata|vulnerability-database-age-limit-days)=' || false
+}
+
+@test "an image-layout input that names no folder is refused before the check" {
+  IMAGE_LAYOUT=index.json run "${RECORD}" run plan
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"The image-layout input names no folder: 'index.json'."* ]]
+  ! check_call || false
+}
+
+@test "a database age limit of more than one line is refused before the check" {
+  VULNERABILITY_DATABASE_AGE_LIMIT_DAYS=$'7\n--advisory' run "${RECORD}" run plan
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"The vulnerability-database-age-limit-days input must be one line"* ]]
+  ! check_call || false
 }
 
 @test "a scan report line without a known scanner and a path is refused" {
   local line
   for line in "trivy" "clair report.json" "trivy.json"; do
-    SCAN_REPORTS="${line}" run "${RECORD}" run plan
+    SCANNER_REPORTS="${line}" run "${RECORD}" run plan
     [ "${status}" -eq 1 ]
-    [[ "${output}" == *"Each line of the scan-reports input must be a scanner (trivy grype), a space and the report's path. One line is '${line}'."* ]]
+    [[ "${output}" == *"Each line of the scanner-reports input must be a scanner (trivy grype), a space and the report's path. One line is '${line}'."* ]]
   done
   ! check_call || false
 }
 
 @test "a file input that names no file is refused before the check" {
   local input
-  for input in BUILD_METADATA IMAGE_INDEX ATTESTATION TEST_REPORTS; do
+  for input in BUILD_METADATA IMAGE_INDEX ATTESTATION TEST_REPORTS SCANNER_PACKAGE_LISTS VULNERABILITY_DATABASE_METADATA JAVA_DATABASE_METADATA; do
     env "${input}=missing.json" "${RECORD}" run plan > "${BATS_TEST_TMPDIR}/out" 2>&1 && false
     grep -q "names no file: 'missing.json'" "${BATS_TEST_TMPDIR}/out"
   done
-  SCAN_REPORTS="trivy missing.json" run "${RECORD}" run plan
+  SCANNER_REPORTS="trivy missing.json" run "${RECORD}" run plan
   [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The scan-reports input names no file: 'missing.json'."* ]]
+  [[ "${output}" == *"The scanner-reports input names no file: 'missing.json'."* ]]
   ! check_call || false
 }
 
@@ -673,10 +713,10 @@ run_post_verify() {
   local input
   grep -qF "image/record.sh\" check \"\${STAGE}\"" "${REPO_ROOT}/record-image/action.yml"
   grep -qF "image/record.sh\" run \"\${STAGE}\"" "${REPO_ROOT}/record-image/action.yml"
-  for input in STAGE IMAGE APPLICATION ENVIRONMENT UNIT BUILD_METADATA IMAGE_INDEX ATTESTATION TEST_REPORTS SCAN_REPORTS CLUSTER_ID WORKLOAD_BEFORE_PODS_LISTING PODS POD_OWNERS WORKLOAD_AFTER_PODS_LISTING RECORDS_DIRECTORY ARTIFACT_NAME STORE_RECORDS FAIL_ON_FAILED_ASSERTIONS OPERATOR_TRUST_FILE; do
+  for input in STAGE IMAGE APPLICATION ENVIRONMENT UNIT BUILD_METADATA IMAGE_INDEX IMAGE_LAYOUT ATTESTATION TEST_REPORTS SCANNER_REPORTS SCANNER_PACKAGE_LISTS VULNERABILITY_DATABASE_METADATA JAVA_DATABASE_METADATA VULNERABILITY_DATABASE_AGE_LIMIT_DAYS CLUSTER_ID WORKLOAD_BEFORE_PODS_LISTING PODS POD_OWNERS WORKLOAD_AFTER_PODS_LISTING RECORDS_DIRECTORY ARTIFACT_NAME STORE_RECORDS FAIL_ON_FAILED_ASSERTIONS OPERATOR_TRUST_FILE; do
     grep -qE "^        ${input}: \\$\\{\\{ inputs\\.[a-z-]+ \\}\\}$" "${REPO_ROOT}/record-image/action.yml"
   done
-  for input in stage environment cluster-id workload-before-pods-listing pods pod-owners workload-after-pods-listing fail-on-failed-assertions; do
+  for input in stage environment image-layout scanner-reports scanner-package-lists vulnerability-database-metadata java-database-metadata vulnerability-database-age-limit-days cluster-id workload-before-pods-listing pods pod-owners workload-after-pods-listing fail-on-failed-assertions; do
     grep -qx "        $(echo "${input}" | tr 'a-z-' 'A-Z_'): \${{ inputs.${input} }}" "${REPO_ROOT}/record-image/action.yml"
   done
 }
@@ -710,4 +750,129 @@ run_post_verify() {
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"The operator-trust-file input names no file: 'missing.json'."* ]]
   ! check_call || false
+}
+
+# --- record verify -----------------------------------------------------------
+
+# Runs the plan stage in a project not linked to the server.
+run_local_plan() {
+  LINKED=false APPLICATION="" run "${RECORD}" run plan
+}
+
+@test "in a local run, after the check, the CLI verifies the unit's record, and its notes are in the summary with workflow commands paused" {
+  run_local_plan
+  [ "${status}" -eq 0 ]
+  grep -qx "iltero record verify ${RECORDS}/units/root" "${STUB_LOG}"
+  [ "$(grep -E "^iltero (image check|record verify) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord verify' ]
+  grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -q "notes &lt;on the scans&gt; for ${RECORDS}/units/root" "${GITHUB_STEP_SUMMARY}"
+  commands_paused_around "::warning::notes <on the scans> for ${RECORDS}/units/root"
+  grep -q "^Result: passed\.$" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "on a pull request, the CLI verifies the unit's record, and a record that does not verify fails the step" {
+  GITHUB_EVENT_NAME=pull_request run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  grep -qx "iltero record verify ${RECORDS}/units/root" "${STUB_LOG}"
+  echo 9 > "${MARKS}/verify-exit"
+  GITHUB_EVENT_NAME=pull_request run "${RECORD}" run plan
+  [ "${status}" -eq 9 ]
+  grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "in a tracked run, the record is not verified at any stage" {
+  run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  local stage
+  for stage in pre_deploy post_deploy; do
+    IMAGE="${DEPLOYED}" ENVIRONMENT=production run "${RECORD}" run "${stage}"
+    [ "${status}" -eq 0 ]
+  done
+  run_post_verify
+  [ "${status}" -eq 0 ]
+  ! grep -q "record verify" "${STUB_LOG}" || false
+  ! grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "in a local run, the record is verified after a check that failed, was undecided or did not run every required check" {
+  local code
+  for code in 1 3 6; do
+    : > "${STUB_LOG}"
+    echo "${code}" > "${MARKS}/exit-check"
+    run_local_plan
+    [ "${status}" -eq "${code}" ]
+    grep -q "^iltero record verify " "${STUB_LOG}"
+  done
+}
+
+@test "in a local run, the record is not verified after a check that wrote no record" {
+  local code
+  for code in 2 4 5 7 8 9; do
+    : > "${STUB_LOG}"
+    : > "${GITHUB_STEP_SUMMARY}"
+    echo "${code}" > "${MARKS}/exit-check"
+    run_local_plan
+    [ "${status}" -eq "${code}" ]
+    ! grep -q "record verify" "${STUB_LOG}" || false
+    ! grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+  done
+}
+
+@test "in a local run, a check that passed fails when its record does not verify" {
+  echo 9 > "${MARKS}/verify-exit"
+  run_local_plan
+  [ "${status}" -eq 9 ]
+  [[ "${output}" == *"The CLI could not verify the record of unit 'root'. Its output above, and in the job summary, says why."* ]]
+  grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "in a local run, a check that passed fails when the CLI cannot read its record" {
+  echo 5 > "${MARKS}/verify-exit"
+  run_local_plan
+  [ "${status}" -eq 5 ]
+  grep -q "^Result: record unreadable\.$" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "in a local run, a check checked as advice fails when its record does not verify" {
+  echo 9 > "${MARKS}/verify-exit"
+  FAIL_ON_FAILED_ASSERTIONS=false run_local_plan
+  [ "${status}" -eq 9 ]
+  grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "in a local run, a check that failed, was undecided or did not run every required check takes the code and result of a record that does not verify" {
+  local code
+  for code in 1 3 6; do
+    : > "${GITHUB_STEP_SUMMARY}"
+    echo "${code}" > "${MARKS}/exit-check"
+    echo 9 > "${MARKS}/verify-exit"
+    run_local_plan
+    [ "${status}" -eq 9 ]
+    grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
+  done
+}
+
+@test "in a local run, each deployment stage verifies the unit's record in its environment's records directory" {
+  local stage
+  for stage in pre_deploy post_deploy; do
+    : > "${STUB_LOG}"
+    LINKED=false APPLICATION="" IMAGE="${DEPLOYED}" ENVIRONMENT=production run "${RECORD}" run "${stage}"
+    [ "${status}" -eq 0 ]
+    grep -qx "iltero record verify ${DEPLOYMENTS}/units/root" "${STUB_LOG}"
+  done
+  : > "${STUB_LOG}"
+  LINKED=false APPLICATION="" run_post_verify
+  [ "${status}" -eq 0 ]
+  grep -qx "iltero record verify ${DEPLOYMENTS}/units/root" "${STUB_LOG}"
+}
+
+@test "record verify gets the operator trust file the step names, and no trust file the job set itself" {
+  echo '{}' > trust.json
+  OPERATOR_TRUST_FILE=trust.json run_local_plan
+  [ "${status}" -eq 0 ]
+  grep -qx "trust file: ${PROJECT}/trust.json" "${STUB_LOG}"
+  : > "${STUB_LOG}"
+  ILTERO_OPERATOR_TRUST_FILE=/elsewhere/trust.json run_local_plan
+  [ "${status}" -eq 0 ]
+  grep -qx "trust file: " "${STUB_LOG}"
 }

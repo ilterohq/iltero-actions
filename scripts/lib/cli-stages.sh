@@ -50,9 +50,9 @@ record_requires_stage() {
   esac
 }
 
-# Prints the summary cell for a record whose scope the CLI could not give,
-# from the CLI's exit code STATUS.
-record_scope_failure() {
+# Prints the summary cell for a record the CLI could not verify or read, from
+# its exit code STATUS.
+record_failure_result() {
   local status="$1"
   if [[ "${status}" -eq "${RECORD_DOES_NOT_VERIFY_STATUS}" ]]; then
     echo "record does not verify"
@@ -125,15 +125,15 @@ set_operator_trust_file() {
   export ILTERO_OPERATOR_TRUST_FILE
 }
 
-# The CLI options for the scan-reports input, which add_scan_report_options
-# fills.
-SCAN_REPORT_OPTIONS=()
+# The CLI options for the scanner-reports input, which
+# add_scanner_report_options fills.
+SCANNER_REPORT_OPTIONS=()
 
-# Adds to SCAN_REPORT_OPTIONS the CLI's options for REPORTS, the value of the
-# scan-reports input: one report per line, the scanner's name, a space, then
-# the report's path. Blank lines are skipped. Stops on a line whose scanner is
+# Adds to SCANNER_REPORT_OPTIONS the CLI's options for REPORTS, the value of
+# the scanner-reports input: one report per line, the scanner's name, a space,
+# then the report's path. Blank lines are skipped. Stops on a line whose scanner is
 # not one of SCANNERS, or whose report is not a file.
-add_scan_report_options() {
+add_scanner_report_options() {
   local reports="$1"
   shift
   local scanners=("$@")
@@ -144,9 +144,9 @@ add_scan_report_options() {
     scanner="${line%% *}"
     report="$(trim "${line#* }")"
     [[ " ${scanners[*]} " == *" ${scanner} "* && "${report}" != "${line}" && -n "${report}" ]] \
-      || die "Each line of the scan-reports input must be a scanner (${scanners[*]}), a space and the report's path. One line is '${line}'."
-    require_named_file scan-reports "${report}"
-    SCAN_REPORT_OPTIONS+=(--scanner="${scanner}" --scanner-report="${report}")
+      || die "Each line of the scanner-reports input must be a scanner (${scanners[*]}), a space and the report's path. One line is '${line}'."
+    require_named_file scanner-reports "${report}"
+    SCANNER_REPORT_OPTIONS+=(--scanner="${scanner}" --scanner-report="${report}")
   done <<< "${reports}"
 }
 

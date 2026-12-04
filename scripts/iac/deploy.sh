@@ -189,7 +189,7 @@ deploy_unit() {
     local required
     required="$(record_requires_stage "${work}" "${out}" "${name}" pre_deploy)" || status=$?
     if [[ "${status}" -ne 0 ]]; then
-      UNIT_RESULTS[1]="$(record_scope_failure "${status}")"
+      UNIT_RESULTS[1]="$(record_failure_result "${status}")"
       return "${status}"
     fi
     if [[ "${required}" == true ]]; then
@@ -220,7 +220,7 @@ deploy_unit() {
     UNIT_RESULTS[1]="$(local_pre_deploy_result "${work}" "${out}" "${name}")" || status=$?
     if [[ "${status}" -ne 0 ]]; then
       if [[ "${UNIT_RESULTS[1]}" != "${PRE_DEPLOY_CANNOT_RUN_RESULT}" ]]; then
-        UNIT_RESULTS[1]="$(record_scope_failure "${status}")"
+        UNIT_RESULTS[1]="$(record_failure_result "${status}")"
         [[ -f "${out}/units/${name}/car.json" ]] || UNIT_RESULTS[1]="no record"
       fi
       return "${status}"
@@ -301,7 +301,7 @@ post_verify_units() {
     required="$(record_requires_stage "${work_root}/units/${UNIT_NAMES[i]}" "${out}" "${UNIT_NAMES[i]}" post_verify)" \
       || status=$?
     if [[ "${status}" -ne 0 ]]; then
-      POST_VERIFY_RESULTS[i]="$(record_scope_failure "${status}")"
+      POST_VERIFY_RESULTS[i]="$(record_failure_result "${status}")"
       [[ "${first_status}" -ne 0 ]] || first_status="${status}"
       continue
     fi
