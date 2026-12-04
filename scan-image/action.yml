@@ -1,0 +1,97 @@
+name: Iltero Scan Image
+description: >-
+  Scan a pushed container image for known vulnerabilities with Grype or Trivy, at the versions and with the settings
+  the Iltero CLI reads, and give record-image the files of each scan. For a local run: a project not linked to Iltero
+  Platform.
+author: Iltero
+
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  image:
+    description: >-
+      The pushed image, by its digest: repository@sha256:<digest>. The repository starts with its registry's host,
+      such as ghcr.io/owner/app.
+    required: true
+  platforms:
+    description: >-
+      The platforms of the image to scan, separated by commas with no spaces, as docker buildx build --platform takes
+      them: for example linux/amd64,linux/arm64. List every platform the build pushed.
+    required: true
+  scanners:
+    description: The scanners to run, separated by commas with no spaces. grype, trivy, or grype,trivy.
+    required: true
+  registry-username:
+    description: >-
+      The user name that reads the image from its registry. Leave it and registry-password empty for an image anyone
+      can read.
+    required: false
+    default: ""
+  registry-password:
+    description: The password or token that reads the image from its registry.
+    required: false
+    default: ""
+
+outputs:
+  scanner-reports:
+    description: The report of each scanner for each platform, one per line, in the form record-image's scanner-reports input takes.
+    value: ${{ steps.scan.outputs.scanner-reports }}
+  scanner-package-lists:
+    description: The package list of each Grype report, one path per line. Empty when Grype did not run.
+    value: ${{ steps.scan.outputs.scanner-package-lists }}
+  vulnerability-database-metadata:
+    description: The metadata file of Trivy's vulnerability database. Empty when Trivy did not run.
+    value: ${{ steps.scan.outputs.vulnerability-database-metadata }}
+  java-database-metadata:
+    description: The metadata file of Trivy's Java database. Empty when Trivy did not run.
+    value: ${{ steps.scan.outputs.java-database-metadata }}
+  image-layout:
+    description: >-
+      The folder that holds the image with all its platforms, as the registry holds it, for record-image's image-layout
+      input. It holds every layer of the image.
+    value: ${{ steps.scan.outputs.image-layout }}
+  scans-directory:
+    description: The folder that holds the reports, the package lists and the database metadata files, and nothing else.
+    value: ${{ steps.scan.outputs.scans-directory }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the event and the inputs
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PLATFORMS: ${{ inputs.platforms }}
+        SCANNERS: ${{ inputs.scanners }}
+        REGISTRY_USERNAME: ${{ inputs.registry-username }}
+        REGISTRY_PASSWORD: ${{ inputs.registry-password }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/image/scan.sh" check'
+
+    - name: Install the scanners
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PLATFORMS: ${{ inputs.platforms }}
+        SCANNERS: ${{ inputs.scanners }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/image/scan.sh" install'
+
+    - name: Copy the image from its registry
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PLATFORMS: ${{ inputs.platforms }}
+        SCANNERS: ${{ inputs.scanners }}
+        REGISTRY_USERNAME: ${{ inputs.registry-username }}
+        REGISTRY_PASSWORD: ${{ inputs.registry-password }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/image/scan.sh" copy'
+
+    - name: Scan each platform image
+      id: scan
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PLATFORMS: ${{ inputs.platforms }}
+        SCANNERS: ${{ inputs.scanners }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/image/scan.sh" scan'

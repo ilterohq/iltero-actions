@@ -61,7 +61,7 @@ inputs:
       empty at the other stages, and at pre_deploy in a project not linked to Iltero Platform.
     required: false
     default: ""
-  scan-reports:
+  scanner-reports:
     description: >-
       Plan only. Reports of scanners, tools that check the plan for security problems. One per line: the scanner
       (checkov or trivy), a space, then the path of its JSON report. At most one report for each scanner. Scan the
@@ -195,7 +195,7 @@ runs:
         PLAN: ${{ inputs.plan }}
         SAVED_PLAN: ${{ inputs.saved-plan }}
         REPLAN: ${{ inputs.replan }}
-        SCAN_REPORTS: ${{ inputs.scan-reports }}
+        SCANNER_REPORTS: ${{ inputs.scanner-reports }}
         APPLY_LOG: ${{ inputs.apply-log }}
         STATE: ${{ inputs.state }}
         STATE_UNREADABLE: ${{ inputs.state-unreadable }}
