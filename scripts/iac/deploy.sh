@@ -13,8 +13,9 @@
 # upload and no pre-deploy stage.
 #
 # In a linked project, the deploy first runs iltero scanners install, which
-# puts the scanners the CLI pins in the scanner folder, inside the tools
-# folder. A stage runs them when the run's settings require them.
+# puts the pinned scanners that the CLI runs at the plan stage in the scanner
+# folder, inside the tools folder. The plan stage runs them when the run's
+# settings require them.
 #
 # For each unit, in the order `iltero units list` prints:
 #   1. the tool's init, with a registry token when REGISTRY_HOST is set;
@@ -30,14 +31,16 @@
 #   8. iltero iac check --stage post_deploy, also after a failed apply.
 # The deploy stops at the first step that fails, and exits with its code.
 #
-# When every unit deployed, the deploy reads back twice each unit whose record
-# requires the post-verify stage, with the tool's reading of the deployed
-# resources, then runs
+# Then, also after a failed unit, the deploy reads back twice each unit whose
+# post-deploy check ran with the state file and whose record requires the
+# post-verify stage, with the tool's reading of the deployed resources, then
+# runs
 #   9. iltero iac check --stage post_verify, from the two readings and the
 #      state file that the post-deploy stage checked.
 # The deploy takes every unit's first reading before any second reading, so
 # the stack waits about one interval in all, not one interval per unit. A unit
-# that fails post-verify does not stop the others.
+# that fails post-verify does not stop the others. A unit whose record
+# requires the stage but whose state could not be read fails the step.
 # When WRITE_REPORT is true, the CLI also writes a report of each unit's record.
 #
 # Environment:
@@ -67,6 +70,9 @@ readonly READING_INTERVAL_SECONDS=60
 # not newer than the checked plan. When the first plan finished in the current
 # second, the deploy waits this long before it plans again.
 readonly REPLAN_WAIT_SECONDS=1
+# The Post-verify cell of a unit whose record requires the stage but whose
+# state could not be read after the apply.
+readonly POST_VERIFY_STATE_UNREADABLE_RESULT="not run: state unreadable"
 
 cmd_check() {
   refuse_untrusted_event
@@ -97,8 +103,11 @@ pass_cloud_credentials() {
   done
 }
 
-# Deploys one unit. Sets UNIT_RESULTS to its summary row cells. Returns the
-# code of the first step that failed.
+# Deploys one unit. Sets UNIT_RESULTS to its summary row cells, and
+# UNIT_POST_DEPLOY_STATE to what the post-deploy check got: "read" when the
+# tool read the state after the apply, "unreadable" when it could not, and
+# "not checked" when the check did not run. Returns the code of the first
+# step that failed.
 deploy_unit() {
   local name="$1"
   local dir="$2"
@@ -111,6 +120,7 @@ deploy_unit() {
   local saved_plan="${work}/${TOOL_SAVED_PLAN_FILE}"
   local plan_files=(--plan="${work}/plan.json" --saved-plan="${saved_plan}")
   UNIT_RESULTS=("not run" "not run" "not run" "not run")
+  UNIT_POST_DEPLOY_STATE="not checked"
   local tool_failed="${TOOL_DISPLAY_NAME} failed"
 
   local status=0
@@ -259,6 +269,8 @@ deploy_unit() {
   status=0
   check_stage "${work}" post_deploy "${plan_files[@]}" --apply-log="${work}/${TOOL_APPLY_LOG_FILE}" \
     "${state_args[@]}" "${run_args[@]}" || status=$?
+  UNIT_POST_DEPLOY_STATE="read"
+  [[ "${show_status}" -eq 0 ]] || UNIT_POST_DEPLOY_STATE="unreadable"
   UNIT_RESULTS[3]="$(post_deploy_result "${status}" "${show_status}")"
   # The apply's own failure comes first, then the CLI's code.
   [[ "${apply_status}" -eq 0 ]] || return "${apply_status}"
@@ -284,10 +296,12 @@ plan_digests() {
   echo "${saved} ${json}"
 }
 
-# Runs the post-verify stage for each deployed unit whose record requires it.
-# The units are UNIT_NAMES and UNIT_DIRS. Sets POST_VERIFY_RESULTS to each
-# unit's summary cell. A failed unit does not stop the others. Returns the
-# code of the first step that failed.
+# Runs the post-verify stage for each unit that has a record requiring the
+# stage and whose post-deploy check got the state file. The units are
+# UNIT_NAMES, UNIT_DIRS and POST_DEPLOY_STATE_BY_UNIT. A unit whose record
+# requires the stage but whose state could not be read fails. Sets
+# POST_VERIFY_RESULTS to each unit's summary cell. A failed unit does not stop
+# the others. Returns the code of the first step that failed.
 post_verify_units() {
   local work_root="$1"
   local out="$2"
@@ -296,6 +310,8 @@ post_verify_units() {
   local i name work required in_scope=() first_done=() status=0 first_status=0 wait_seconds
   POST_VERIFY_RESULTS=()
   for i in "${!UNIT_NAMES[@]}"; do
+    POST_VERIFY_RESULTS[i]="not run"
+    [[ "${POST_DEPLOY_STATE_BY_UNIT[i]}" != "not checked" ]] || continue
     POST_VERIFY_RESULTS[i]="not required"
     status=0
     required="$(record_requires_stage "${work_root}/units/${UNIT_NAMES[i]}" "${out}" "${UNIT_NAMES[i]}" post_verify)" \
@@ -307,6 +323,12 @@ post_verify_units() {
     fi
     [[ "${required}" == true ]] || continue
     POST_VERIFY_RESULTS[i]="not run"
+    if [[ "${POST_DEPLOY_STATE_BY_UNIT[i]}" != "read" ]]; then
+      POST_VERIFY_RESULTS[i]="${POST_VERIFY_STATE_UNREADABLE_RESULT}"
+      echo "::error::Unit '${UNIT_NAMES[i]}' requires the post-verify stage, but its state could not be read after the apply."
+      [[ "${first_status}" -ne 0 ]] || first_status=1
+      continue
+    fi
     in_scope+=("${i}")
   done
 
@@ -380,6 +402,11 @@ cmd_run() {
   stack="$(stack_work_folder_name)" || die "The action could not name the stack's work folder."
   work_root="${temp}/iltero-deploy/${environment}/${stack}"
   rm -rf "${work_root}"
+  # The units' work files hold the raw plans, state and tool data. The action
+  # removes them when the step ends, whatever its result. The records, reports
+  # and readings stay: the step's outputs name them.
+  readonly DEPLOY_UNITS_FOLDER="${work_root}/units"
+  trap 'rm -rf -- "${DEPLOY_UNITS_FOLDER}"' EXIT
   local out="${work_root}/out" artifact
   artifact="$(artifact_name "${ARTIFACT_NAME:-}" "iltero-deploy-${environment}")"
   local units="${work_root}/units.tsv"
@@ -391,7 +418,7 @@ cmd_run() {
   list_checked_units "${units}"
   # Install the scanners before the IaC tool first runs, so that the check on
   # the tools folder also covers the scanners from then on.
-  [[ "${linked}" == false ]] || install_scanners "${work_root}/scanners-install.txt"
+  [[ "${linked}" == false ]] || install_scanners "${work_root}/scanners-install.txt" iac plan
   write_output records-directory "${out}"
   write_output artifact-name "${artifact}"
   write_output readings-directory "${work_root}/readings"
@@ -410,8 +437,8 @@ cmd_run() {
   : > "${details}"
   trust_paths "${out}" "${units}" "${summary}" "${details}"
 
-  local name dir work status=0 failed_unit="" verify_failed=false stage report_missing=0 i rows=()
-  UNIT_NAMES=() UNIT_DIRS=() POST_VERIFY_RESULTS=()
+  local name dir work status=0 failed_unit="" stage report_missing=0 i rows=()
+  UNIT_NAMES=() UNIT_DIRS=() POST_DEPLOY_STATE_BY_UNIT=() POST_VERIFY_RESULTS=()
   while IFS=$'\t' read -r name dir; do
     work="${work_root}/units/${name}"
     mkdir -p "${work}"
@@ -420,25 +447,22 @@ cmd_run() {
     echo "::endgroup::"
     UNIT_NAMES+=("${name}")
     UNIT_DIRS+=("${dir}")
+    POST_DEPLOY_STATE_BY_UNIT+=("${UNIT_POST_DEPLOY_STATE}")
     rows+=("| ${name} | ${UNIT_RESULTS[0]} | ${UNIT_RESULTS[1]} | ${UNIT_RESULTS[2]} | ${UNIT_RESULTS[3]} |")
     if [[ "${status}" -ne 0 ]]; then
       failed_unit="${name}"
       break
     fi
   done < "${units}"
-  if [[ -z "${failed_unit}" ]]; then
-    post_verify_units "${work_root}" "${out}" "${environment}" || { status=$?; verify_failed=true; }
-  fi
+  # The units that deployed are verified also when a later unit failed. The
+  # deploy's failure then decides the exit code.
+  local verify_status=0
+  post_verify_units "${work_root}" "${out}" "${environment}" || verify_status=$?
 
   for i in "${!UNIT_NAMES[@]}"; do
     name="${UNIT_NAMES[i]}"
     work="${work_root}/units/${name}"
-    # The post-verify stage runs only when every unit deployed.
-    if [[ -n "${failed_unit}" ]]; then
-      echo "${rows[i]} not run |" >> "${summary}"
-    else
-      echo "${rows[i]} ${POST_VERIFY_RESULTS[i]:--} |" >> "${summary}"
-    fi
+    echo "${rows[i]} ${POST_VERIFY_RESULTS[i]} |" >> "${summary}"
     for stage in state-check plan in-scope-pre_deploy pre_deploy post_deploy in-scope-post_verify post_verify; do
       [[ -f "${work}/${stage}.txt" ]] || continue
       append_details_block "${details}" "${name}: $(details_title "${stage}")" "${work}/${stage}.txt"
@@ -460,14 +484,13 @@ cmd_run() {
     cat "${details}"
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+  [[ "${verify_status}" -eq 0 ]] \
+    || echo "::error::The post-verify stage failed for one or more units. See the job summary."
   if [[ -n "${failed_unit}" ]]; then
     echo "::error::The deploy stopped at unit '${failed_unit}'. Later units were not deployed. See the job summary."
     exit "${status}"
   fi
-  if [[ "${verify_failed}" == true ]]; then
-    echo "::error::The post-verify stage failed for one or more units. See the job summary."
-    exit "${status}"
-  fi
+  [[ "${verify_status}" -eq 0 ]] || exit "${verify_status}"
   [[ "${report_missing}" -eq 0 ]] || die "The CLI wrote no report for one or more units. See the log."
 }
 

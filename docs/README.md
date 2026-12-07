@@ -11,7 +11,7 @@
 Run `setup` first in every job that uses an Iltero action, except `comment`. `setup` installs the Iltero CLI and its
 evaluator. `deploy` and `preview` install the infrastructure-as-code (IaC) tool themselves: the tool that their `tool`
 input names, at the version that their `tool-version` input names. `terraform` is the only supported tool, and the
-default. When `tool-version` is empty, they install the version the action pins for the tool: Terraform 1.16.5. They
+default. When `tool-version` is empty, they install the version the action pins for the tool: Terraform 1.17.3. They
 accept only a version whose checksums `scripts/iac/tools/terraform/checksums.sha256` lists. A job that uses
 `record-iac` installs and runs its own Terraform, and a job that uses `record-image` or `close` runs none.
 
@@ -128,7 +128,9 @@ job summary's result reads `Result: state check failed.`
 
 When Terraform cannot read a unit's state after the apply, `deploy` still records the apply. It runs the post-deploy
 check with `--state-unreadable` in place of `--state`. The CLI fails that check, and the job summary's Post-deploy cell
-reads `failed without the state file`. Later units are not deployed, and the post-verify stage does not run.
+reads `failed without the state file`. Later units are not deployed. When the unit's record requires the post-verify
+stage, `deploy` cannot run it without the state: the unit's Post-verify cell reads `not run: state unreadable`, the log
+names the unit, and the step fails. Otherwise the cell reads `not required`.
 
 In a job that runs Terraform itself, give `record-iac` the input `state-unreadable: true` at `post_deploy`, and leave
 `state` empty. The CLI then records the apply from the apply log alone, and the step fails. The job summary's result
@@ -148,12 +150,14 @@ the job that applies joins the same run if that job failed before its `post_depl
 ## Post-verify readings of a Terraform unit
 
 The post-verify stage checks that a unit's deployed resources still match what the apply left. A difference is called
-drift, such as a setting changed by hand. When every unit deployed, `deploy` runs the stage for each unit whose record
-requires it. At the plan stage, the CLI notes in the record which later stages the change requires. In a tracked run,
-Iltero Platform's settings decide; otherwise `.iltero/config.yml` does. `deploy` asks the CLI with
-`iltero record in-scope` whether the record requires the post-verify stage, and the job summary's details show the
-CLI's answer. When the CLI cannot answer for a unit, that unit's Post-verify cell reads `record does not verify` or
-`record unreadable`. `deploy` goes on with the other units, and the step then fails.
+drift, such as a setting changed by hand. `deploy` runs the stage for each unit whose record requires it and whose
+post-deploy check read the state file, also after a unit fails. A unit whose post-deploy check did not run has
+`not run` in its Post-verify cell. When a unit failed, the step exits with that unit's code. When the post-verify
+stage also fails, the log shows both errors. At the plan stage, the CLI notes in the record which later stages the
+change requires. In a tracked run, Iltero Platform's settings decide; otherwise `.iltero/config.yml` does. `deploy`
+asks the CLI with `iltero record in-scope` whether the record requires the post-verify stage, and the job summary's
+details show the CLI's answer. When the CLI cannot answer for a unit, that unit's Post-verify cell reads
+`record does not verify` or `record unreadable`. `deploy` goes on with the other units, and the step then fails.
 
 For each such unit, `deploy` takes two readings of the deployed resources. A reading is a refresh-only plan,
 `terraform plan -refresh-only`: Terraform reads the deployed resources and changes nothing. `deploy` saves each
@@ -173,6 +177,13 @@ The readings can hold secret values, because Terraform does not mark every secre
 them. Do not keep them. The record keeps no copy of them. In a tracked run it keeps a fingerprint of each; in a local
 run, it keeps none. The `readings-directory` output names their directory, as `<unit>/first.json` and
 `<unit>/second.json`.
+
+## Work files
+
+The actions' scripts create files and folders that only the job's own user can read. `deploy` and `preview` delete
+each unit's work files when the step ends, whatever its result: the saved plans, the plans as JSON, the state, the apply
+log and Terraform's data folder. The records, the reports and the post-verify readings stay. Terraform prints to the job
+log any value it does not mark as sensitive.
 
 ## Image scans
 

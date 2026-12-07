@@ -34,7 +34,9 @@ setup() {
   # only its plan made again before pre-deploy; fail-state-<unit> fails
   # only the read of the state after the apply; apply-error-<unit> makes the
   # apply log an error, then fail. A plan writes its -out file, unless
-  # no-saved-plan-<unit> exists.
+  # no-saved-plan-<unit> exists. The step removes its work files when it
+  # ends, so a plan keeps a copy of each variable file it gets as
+  # given-<unit>-<file name>.
   cat > "${TOOLS}/bin/terraform" << STUB
 #!/bin/bash
 unit="\$(basename "\${PWD}")"
@@ -52,6 +54,7 @@ fi
 case "\$1" in
   init | plan)
     env | sort > "${BATS_TEST_TMPDIR}/terraform-env-\$1-\${unit}"; echo "terraform says \$1"
+    for arg in "\$@"; do [[ "\${arg}" != -var-file=* ]] || cp "\${arg#-var-file=}" "${BATS_TEST_TMPDIR}/given-\${unit}-\${arg##*/}"; done
     [[ -e "${MARKS}/no-saved-plan-\${unit}" ]] || for arg in "\$@"; do [[ "\${arg}" != -out=* ]] || echo "saved plan of \${unit}" > "\${arg#-out=}"; done
     ;;
   apply) echo '{"@level":"info","@message":"Apply complete! Resources: 1 added."}'; echo "terraform warns on apply" >&2 ;;
@@ -66,10 +69,14 @@ STUB
   # the report exit 5 without writing, and no-markdown-<unit> makes it write
   # only the HTML page. Each stage writes the unit's record, which expects
   # post-verify when expects-post-verify-<unit> exists and is unreadable when
-  # bad-record-<unit> does, and absent when no-record-<unit> does. The record
+  # bad-record-<unit> does, and absent when no-record-<unit> does, or
+  # no-record-<stage>-<unit> after that stage. The record
   # leaves pre-deploy out when no-pre-deploy-<unit> exists. in-scope-exit-<stage>
   # and in-scope-exit-<stage>-<unit> hold the exit code of `record in-scope`.
-  # The report writes record-report.<format> into --out. With change-plan-<unit>, the plan stage
+  # The report writes record-report.<format> into --out. A check keeps a copy
+  # of each file it gets as given/<stage>-<unit>/<file name>, because the step
+  # removes its work files when it ends. With stop-<stage>-<unit>, the check
+  # sends TERM to the process ID in deploy-pid. With change-plan-<unit>, the plan stage
   # changes the saved plan it was given; with change-json-<unit>, it changes
   # the plan's JSON; with remove-plan-<unit>, it removes the saved plan.
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
@@ -138,6 +145,11 @@ done
 [[ "${stage}" != plan || ! -e "${MARKS}/change-plan-${unit}" ]] || echo "changed" >> "${saved_plan}"
 [[ "${stage}" != plan || ! -e "${MARKS}/change-json-${unit}" ]] || echo "changed" >> "${plan_json}"
 [[ "${stage}" != plan || ! -e "${MARKS}/remove-plan-${unit}" ]] || rm -f "${saved_plan}"
+given="${BATS_TEST_TMPDIR}/given/${stage}-${unit}"
+mkdir -p "${given}"
+for arg in "$@"; do
+  [[ "${arg}" != --*=* || ! -f "${arg#*=}" ]] || cp "${arg#*=}" "${given}/"
+done
 mkdir -p "${out}/units/${unit}"
 expected='"plan", "pre_deploy", "post_deploy"'
 [[ ! -e "${MARKS}/no-pre-deploy-${unit}" ]] || expected='"plan", "post_deploy"'
@@ -145,10 +157,12 @@ expected='"plan", "pre_deploy", "post_deploy"'
 echo "{\"expected_stages\": [${expected}]}" > "${out}/units/${unit}/car.json"
 [[ ! -e "${MARKS}/bad-record-${unit}" ]] || echo "not a record" > "${out}/units/${unit}/car.json"
 [[ ! -e "${MARKS}/no-record-${unit}" ]] || rm -f "${out}/units/${unit}/car.json"
+[[ ! -e "${MARKS}/no-record-${stage}-${unit}" ]] || rm -f "${out}/units/${unit}/car.json"
 echo "${stage} <checked> for ${unit}"
 # A post-deploy check given --state-unreadable exits 6, unless the test
 # marks it as passing.
 [[ " $* " != *" --state-unreadable "* || -e "${MARKS}/state-unreadable-passes" ]] || exit 6
+[[ ! -e "${MARKS}/stop-${stage}-${unit}" ]] || { kill -TERM "$(cat "${MARKS}/deploy-pid")"; sleep 5; }
 mark="${MARKS}/exit-${stage}-${unit}"
 [[ -e "${mark}" ]] && exit "$(cat "${mark}")"
 exit 0
@@ -412,7 +426,7 @@ deploy() {
   deploy
   local work="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/units/network"
   grep -q "terraform network apply -input=false -json -lock-timeout=5m ${work}/tfplan" "${STUB_LOG}"
-  [ "$(cat "${work}/apply.ndjson")" = '{"@level":"info","@message":"Apply complete! Resources: 1 added."}' ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/given/post_deploy-network/apply.ndjson")" = '{"@level":"info","@message":"Apply complete! Resources: 1 added."}' ]
 }
 
 @test "the apply's messages are shown in the log" {
@@ -448,7 +462,7 @@ deploy() {
   deploy
   local switch="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/units/compute/with-upstream.tfvars"
   grep -q "terraform compute plan .* -var-file=${STACK}/units/compute/config/production.tfvars.json -var-file=${switch}$" "${STUB_LOG}"
-  [ "$(cat "${switch}")" = "enable_remote_state_dependencies = true" ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/given-compute-with-upstream.tfvars")" = "enable_remote_state_dependencies = true" ]
   ! grep -q "terraform network plan .*with-upstream" "${STUB_LOG}" || false
 }
 
@@ -635,7 +649,7 @@ deploy() {
   [ "$(echo "${plans}" | head -1 | sed "s| -out=[^ ]*||")" == "$(echo "${plans}" | tail -1 | sed "s| -out=[^ ]*||")" ]
   echo "${plans}" | tail -1 | grep -q -- " -out=${work}/replan.tfplan"
   grep -qx "terraform network show -json ${work}/replan.tfplan" "${STUB_LOG}"
-  [ -f "${work}/replan.json" ]
+  [ -f "${BATS_TEST_TMPDIR}/given/pre_deploy-network/replan.json" ]
   grep -qx "terraform network apply -input=false -json -lock-timeout=5m ${work}/tfplan" "${STUB_LOG}"
 }
 
@@ -741,7 +755,7 @@ deploy() {
   [[ "${output}" == *"Terraform could not read the state of unit 'network' after the apply."* ]]
   grep -q "iltero iac check --stage=post_deploy .*--apply-log=.*/apply.ndjson --state-unreadable --unit=network" "${STUB_LOG}"
   ! grep -q "iac check --stage=post_deploy .*--state=" "${STUB_LOG}" || false
-  grep -qx "| network | passed | passed | applied | failed without the state file | not run |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | failed without the state file | not required |" "${GITHUB_STEP_SUMMARY}"
   ! grep -q "terraform compute" "${STUB_LOG}" || false
 }
 
@@ -752,12 +766,22 @@ deploy() {
   grep -qx "| network | passed | passed | applied | passed without the state file | not required |" "${GITHUB_STEP_SUMMARY}"
 }
 
+@test "a unit whose record requires post-verify but whose state could not be read fails the step and is not read back" {
+  touch "${MARKS}/fail-state-network" "${MARKS}/state-unreadable-passes" "${MARKS}/expects-post-verify-network"
+  deploy
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"::error::Unit 'network' requires the post-verify stage, but its state could not be read after the apply."* ]]
+  grep -qx "| network | passed | passed | applied | passed without the state file | not run: state unreadable |" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "terraform network plan .*-refresh-only" "${STUB_LOG}" || false
+  ! grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}" || false
+}
+
 @test "an apply that failed and whose state cannot be read fails with the apply's code" {
   touch "${MARKS}/fail-state-network"
   echo 4 > "${MARKS}/fail-apply-network"
   deploy
   [ "${status}" -eq 4 ]
-  grep -qx "| network | passed | passed | apply failed | failed without the state file | not run |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | apply failed | failed without the state file | not required |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the CLI is asked whether a record expects post-verify, and its answer is kept and shown paused" {
@@ -765,7 +789,7 @@ deploy() {
   deploy
   [ "${status}" -eq 0 ]
   grep -q "^iltero record in-scope ${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out/units/network --stage=post_verify$" "${STUB_LOG}"
-  grep -qx "The post_verify stage is in scope." "${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/units/network/in-scope-post_verify.txt"
+  grep -qx "The post_verify stage is in scope." "${GITHUB_STEP_SUMMARY}"
   commands_paused_around "::error::injected by the record"
   grep -q "<summary>network: is the post-verify stage required?</summary>" "${GITHUB_STEP_SUMMARY}"
 }
@@ -776,11 +800,15 @@ deploy() {
   grep -qx "| compute | not run | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
 }
 
-@test "after a failed unit, no unit is read back, and the summary says so" {
+@test "a unit whose post-deploy check failed with the state file is still verified, and the deploy's code decides" {
+  touch "${MARKS}/expects-post-verify-network" "${MARKS}/expects-post-verify-compute"
   echo 9 > "${MARKS}/exit-post_deploy-compute"
   deploy
-  grep -qx "| network | passed | passed | applied | passed | not run |" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "| compute | passed | passed | applied | failed | not run |" "${GITHUB_STEP_SUMMARY}"
+  [ "${status}" -eq 9 ]
+  grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}"
+  grep -q "iac check --stage=post_verify .*--unit=compute" "${STUB_LOG}"
+  grep -qx "| network | passed | passed | applied | passed | passed |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| compute | passed | passed | applied | failed | passed |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a registry token that cannot be minted stops the unit, and the summary is still written" {
@@ -888,7 +916,8 @@ deploy() {
   post_verify_state="$(grep "^iltero iac check --stage=post_verify .*--unit=network" "${STUB_LOG}" | grep -oE -- '--state=[^ ]+')"
   [ -n "${post_deploy_state}" ]
   [ "${post_verify_state}" = "${post_deploy_state}" ]
-  [ "$(cat "${post_deploy_state#--state=}")" = '{}' ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/given/post_deploy-network/state.json")" = '{}' ]
+  cmp "${BATS_TEST_TMPDIR}/given/post_deploy-network/state.json" "${BATS_TEST_TMPDIR}/given/post_verify-network/state.json"
 }
 
 @test "a reading is a saved refresh-only plan with the plan's variables, and is never applied" {
@@ -904,13 +933,28 @@ deploy() {
   [ "$(grep -c "^terraform compute apply" "${STUB_LOG}")" -eq 1 ]
 }
 
-@test "no unit is read back when a unit failed to deploy" {
+@test "after a later unit fails, an earlier unit that deployed is still verified, and the failed unit is not" {
   touch "${MARKS}/expects-post-verify-network" "${MARKS}/expects-post-verify-compute"
   echo 1 > "${MARKS}/exit-plan-compute"
   deploy
   [ "${status}" -eq 1 ]
-  ! grep -q -- "-refresh-only" "${STUB_LOG}" || false
-  grep -q "| network | passed | passed | applied | passed | not run |" "${GITHUB_STEP_SUMMARY}"
+  grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}"
+  ! grep -q "terraform compute plan .*-refresh-only" "${STUB_LOG}" || false
+  ! grep -q "iac check --stage=post_verify .*--unit=compute" "${STUB_LOG}" || false
+  grep -qx "| network | passed | passed | applied | passed | passed |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| compute | failed | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
+  [[ "${output}" == *"::error::The deploy stopped at unit 'compute'."* ]]
+}
+
+@test "when a later unit fails and an earlier unit fails post-verify, the step fails with the deploy's code and names both" {
+  touch "${MARKS}/expects-post-verify-network"
+  echo 1 > "${MARKS}/exit-plan-compute"
+  echo 7 > "${MARKS}/exit-post_verify-network"
+  deploy
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"::error::The post-verify stage failed for one or more units. See the job summary."* ]]
+  [[ "${output}" == *"::error::The deploy stopped at unit 'compute'."* ]]
+  grep -qx "| network | passed | passed | applied | passed | failed |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a failed post-verify check fails the step with the CLI's code, after every unit is verified" {
@@ -985,6 +1029,53 @@ deploy() {
 }
 
 # --- summary and outputs -----------------------------------------------------
+
+@test "a unit that passed post-deploy but has no record fails the step" {
+  touch "${MARKS}/expects-post-verify-network" "${MARKS}/no-record-post_deploy-network"
+  deploy
+  [ "${status}" -eq 5 ]
+  grep -qx "| network | passed | passed | applied | passed | record unreadable |" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}" || false
+}
+
+@test "the units' work files are removed when the step ends, and the records, reports and readings stay" {
+  touch "${MARKS}/expects-post-verify-network"
+  deploy
+  [ "${status}" -eq 0 ]
+  local work_root="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}"
+  [ -f "${BATS_TEST_TMPDIR}/given/post_deploy-network/state.json" ]
+  [ ! -e "${work_root}/units" ]
+  [ -f "${work_root}/out/units/network/car.json" ]
+  [ -f "${work_root}/readings/network/first.json" ]
+  [ -f "${work_root}/reports/network/record-report.html" ]
+}
+
+@test "the units' work files are removed also when a unit fails" {
+  echo 1 > "${MARKS}/exit-plan-compute"
+  deploy
+  [ "${status}" -eq 1 ]
+  [ -f "${BATS_TEST_TMPDIR}/given/plan-compute/tfplan" ]
+  [ ! -e "${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/units" ]
+}
+
+@test "the units' work files are removed also when the step is stopped" {
+  # exec keeps the shell's process ID, so the stand-in for the CLI can stop
+  # the deploy as the guard does, with TERM.
+  touch "${MARKS}/stop-plan-compute"
+  run bash -c 'echo "$$" > "${MARKS}/deploy-pid"; exec "$1" run production' _ "${DEPLOY}"
+  [ "${status}" -eq 143 ]
+  [ -f "${BATS_TEST_TMPDIR}/given/plan-compute/tfplan" ]
+  [ ! -e "${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/units" ]
+}
+
+@test "the readings the deploy keeps can be read only by the job's user" {
+  touch "${MARKS}/expects-post-verify-network"
+  deploy
+  [ "${status}" -eq 0 ]
+  local readings="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/readings"
+  [ -n "$(find "${readings}/network" -maxdepth 0 -perm 700)" ]
+  [ -n "$(find "${readings}/network/first.json" -perm 600)" ]
+}
 
 @test "the summary names each stage's output in words" {
   deploy
@@ -1234,8 +1325,8 @@ deploy() {
   export ILTERO_CACHE_DIR="${BATS_TEST_TMPDIR}/elsewhere"
   deploy
   [ "${status}" -eq 0 ]
-  [ "$(grep -c '^iltero scanners install$' "${STUB_LOG}")" -eq 1 ]
-  [ "$(grep -n '^iltero scanners install$' "${STUB_LOG}" | cut -d: -f1)" -lt "$(grep -n '^terraform ' "${STUB_LOG}" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -c '^iltero scanners install --change-type iac --stage plan$' "${STUB_LOG}")" -eq 1 ]
+  [ "$(grep -n '^iltero scanners install --change-type iac --stage plan$' "${STUB_LOG}" | cut -d: -f1)" -lt "$(grep -n '^terraform ' "${STUB_LOG}" | head -1 | cut -d: -f1)" ]
   # The action names the folder itself, whatever the job set.
   grep -qx "scanners install ILTERO_CACHE_DIR=${TOOLS}/scanners" "${STUB_LOG}"
 }

@@ -23,11 +23,12 @@
 # and applies again, and the earlier run ends. When the job failed before
 # any unit went past its plan stage, the re-run joins the earlier run.
 #
-# Plan, apply, state and reading files stay in the runner's temporary
-# directory, never in the checked-out repository. The readings can hold
-# secret values: never upload or keep them. The record keeps no copy of
-# them, only a fingerprint of each reading. The pre_deploy step reads the
-# plan stage's record from the records directory.
+# Plan, apply, state and reading files stay in a folder in the runner's
+# temporary directory that only the job's user can read, never in the
+# checked-out repository. The last step of the deploy job deletes the folder.
+# The readings can hold secret values: never upload or keep them. The record
+# keeps no copy of them, only a fingerprint of each reading. The pre_deploy
+# step reads the plan stage's record from the records directory.
 #
 # The Plan again step plans the unit a second time, just before pre_deploy,
 # with the same configuration and variables, into a file of its own. It first
@@ -112,13 +113,17 @@ jobs:
           persist-credentials: false
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
-          terraform_version: 1.16.5 # the version deploy and preview install by default
+          terraform_version: 1.17.3 # the version deploy and preview install by default
           terraform_wrapper: false
       - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: arn:aws:iam::123456789012:role/iltero-deploy-production
           aws-region: eu-west-1
+      # Terraform's plan, apply log, state and readings go in one folder that
+      # only the job's user can read. The last step deletes it.
+      - name: Make a private folder for Terraform's files
+        run: install -d -m 700 "${RUNNER_TEMP}/terraform-work"
       - name: Plan
         working-directory: units/network
         run: |
@@ -141,16 +146,16 @@ jobs:
             exec env "${remove[@]}" "$@"
           )
           scrubbed terraform init -input=false -lockfile=readonly
-          scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/network.tfplan"
-          scrubbed terraform show -json "${RUNNER_TEMP}/network.tfplan" > "${RUNNER_TEMP}/network-plan.json"
+          scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/terraform-work/network.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-plan.json"
       - uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
           stage: plan
           environment: production
           unit: network
           store-records: true
-          plan: ${{ runner.temp }}/network-plan.json
-          saved-plan: ${{ runner.temp }}/network.tfplan
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
       - name: Plan again
         working-directory: units/network
         run: |
@@ -175,17 +180,17 @@ jobs:
           # Terraform dates a plan to the second, and the CLI refuses a new
           # plan that is not newer than the checked plan.
           sleep 1
-          scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/network-replan.tfplan"
-          scrubbed terraform show -json "${RUNNER_TEMP}/network-replan.tfplan" > "${RUNNER_TEMP}/network-replan.json"
+          scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/terraform-work/network-replan.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network-replan.tfplan" > "${RUNNER_TEMP}/terraform-work/network-replan.json"
       - uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
           stage: pre_deploy
           environment: production
           unit: network
           store-records: true
-          plan: ${{ runner.temp }}/network-plan.json
-          saved-plan: ${{ runner.temp }}/network.tfplan
-          replan: ${{ runner.temp }}/network-replan.json
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+          replan: ${{ runner.temp }}/terraform-work/network-replan.json
 
       - id: apply
         name: Apply
@@ -209,7 +214,7 @@ jobs:
             wait "$!"
             exec env "${remove[@]}" "$@"
           )
-          scrubbed terraform apply -input=false -json "${RUNNER_TEMP}/network.tfplan" > "${RUNNER_TEMP}/network-apply.ndjson"
+          scrubbed terraform apply -input=false -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-apply.ndjson"
       - id: state
         name: Read the state
         if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
@@ -233,7 +238,7 @@ jobs:
             wait "$!"
             exec env "${remove[@]}" "$@"
           )
-          scrubbed terraform show -json > "${RUNNER_TEMP}/network-state.json"
+          scrubbed terraform show -json > "${RUNNER_TEMP}/terraform-work/network-state.json"
       - if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
         uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
@@ -241,13 +246,13 @@ jobs:
           environment: production
           unit: network
           store-records: true
-          plan: ${{ runner.temp }}/network-plan.json
-          saved-plan: ${{ runner.temp }}/network.tfplan
-          apply-log: ${{ runner.temp }}/network-apply.ndjson
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+          apply-log: ${{ runner.temp }}/terraform-work/network-apply.ndjson
           # Pass the state when the step that reads it succeeded. When it
           # failed, set state-unreadable instead: the CLI then records the
           # apply from the apply log alone, and the step fails.
-          state: ${{ steps.state.outcome == 'success' && format('{0}/network-state.json', runner.temp) || '' }}
+          state: ${{ steps.state.outcome == 'success' && format('{0}/terraform-work/network-state.json', runner.temp) || '' }}
           state-unreadable: ${{ steps.state.outcome == 'failure' }}
 
       - name: Read the deployed resources back
@@ -271,11 +276,11 @@ jobs:
             wait "$!"
             exec env "${remove[@]}" "$@"
           )
-          scrubbed terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/network-first.tfplan"
-          scrubbed terraform show -json "${RUNNER_TEMP}/network-first.tfplan" > "${RUNNER_TEMP}/network-first.json"
+          scrubbed terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-first.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network-first.tfplan" > "${RUNNER_TEMP}/terraform-work/network-first.json"
           sleep 60
-          scrubbed terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/network-second.tfplan"
-          scrubbed terraform show -json "${RUNNER_TEMP}/network-second.tfplan" > "${RUNNER_TEMP}/network-second.json"
+          scrubbed terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-second.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network-second.tfplan" > "${RUNNER_TEMP}/terraform-work/network-second.json"
       - uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
           stage: post_verify
@@ -283,10 +288,15 @@ jobs:
           unit: network
           store-records: true
           refresh-only-plans: |
-            ${{ runner.temp }}/network-first.json
-            ${{ runner.temp }}/network-second.json
+            ${{ runner.temp }}/terraform-work/network-first.json
+            ${{ runner.temp }}/terraform-work/network-second.json
           # The same state file that post_deploy took.
-          state: ${{ runner.temp }}/network-state.json
+          state: ${{ runner.temp }}/terraform-work/network-state.json
+      # This step runs even when an earlier step fails or the job is
+      # cancelled, so Terraform's files do not stay on the runner.
+      - name: Delete Terraform's files
+        if: ${{ always() }}
+        run: rm -rf -- "${RUNNER_TEMP}/terraform-work"
 
   close:
     name: Close production

@@ -68,14 +68,17 @@ readonly SCANNER_INTEGRITY_FAILED_STATUS=9
 # scanner, or the CLI pins none for this runner.
 readonly SCANNER_NOT_INSTALLED_STATUS=4
 
-# Installs the scanners the CLI pins, for a run the server opens: its stages
-# run them when the run's settings require them. Keeps the CLI's output in LOG.
-# Stops with the CLI's exit code when the install fails.
+# Installs the pinned scanners that the CLI runs at STAGE of a change of type
+# CHANGE_TYPE, for a run the server opens. The stage runs them when the run's
+# settings require them. Keeps the CLI's output in LOG. Stops with the CLI's
+# exit code when the install fails.
 install_scanners() {
   local log="$1"
+  local change_type="$2"
+  local stage="$3"
   local status=0
   echo "::group::Install the scanners"
-  run_cli_logged "${log}" scanners install || status=$?
+  run_cli_logged "${log}" scanners install --change-type "${change_type}" --stage "${stage}" || status=$?
   echo "::endgroup::"
   case "${status}" in
     0) ;;

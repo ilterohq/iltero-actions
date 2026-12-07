@@ -27,6 +27,14 @@ setup() {
   [ "${one}" != "${two}" ]
 }
 
+@test "files and folders written after the helpers load can be read only by their owner" {
+  [ "$(umask)" = "0077" ]
+  touch "${BATS_TEST_TMPDIR}/file"
+  mkdir "${BATS_TEST_TMPDIR}/folder"
+  [ -n "$(find "${BATS_TEST_TMPDIR}/file" -perm 600)" ]
+  [ -n "$(find "${BATS_TEST_TMPDIR}/folder" -maxdepth 0 -perm 700)" ]
+}
+
 @test "the runner's temporary folder must be set" {
   RUNNER_TEMP="" run runner_temp
   [ "${status}" -eq 1 ]

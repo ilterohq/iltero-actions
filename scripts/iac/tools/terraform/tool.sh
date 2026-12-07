@@ -17,7 +17,7 @@ source "${TERRAFORM_ADAPTER_DIRECTORY}/preview.sh"
 readonly TOOL_DISPLAY_NAME="Terraform"
 # The version installed when the tool-version input is empty: the newest
 # version pinned in checksums.sha256.
-readonly TOOL_DEFAULT_VERSION="1.16.5"
+readonly TOOL_DEFAULT_VERSION="1.17.3"
 readonly TERRAFORM_RELEASES_URL="https://releases.hashicorp.com/terraform"
 readonly TERRAFORM_CHECKSUMS="${TERRAFORM_ADAPTER_DIRECTORY}/checksums.sha256"
 # The folders under the home folder that Terraform reads: its local provider
