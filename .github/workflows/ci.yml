@@ -17,6 +17,8 @@
 #   - Workflow security analysis (zizmor) — the workflows, the composite
 #     actions and the reference workflows.
 #   - Markdown linting — the documents named in the job.
+#   - Public surface (scripts/check-public-surface.sh) — no tracked file
+#     publishes anything internal.
 #   - End to end — the setup, preview and record-iac actions run on the test
 #     stack in tests/e2e/stack, with no cloud, in a project not linked to the
 #     server. The job runs only when the runner can download the Iltero CLI's
@@ -32,6 +34,9 @@ on:
   pull_request:
     branches: [main]
   workflow_call:
+    secrets:
+      PUBLIC_SURFACE_PRIVATE_PATTERNS:
+        required: true
 
 # Least privilege: each job grants only what it needs.
 permissions: {}
@@ -189,6 +194,31 @@ jobs:
         with:
           sarif_file: results.sarif
         continue-on-error: true
+
+  # ===========================================================================
+  # Public surface: no tracked file publishes anything internal
+  # ===========================================================================
+  public-surface:
+    name: Public surface
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A pull request from a fork cannot read the secret, so there the check
+      # applies its generic rules only. Dependabot's pull requests read the
+      # Dependabot secret of the same name.
+      - name: Check that the repository publishes nothing internal
+        env:
+          PUBLIC_SURFACE_PRIVATE_PATTERNS: ${{ secrets.PUBLIC_SURFACE_PRIVATE_PATTERNS }}
+          PUBLIC_SURFACE_PRIVATE_PATTERNS_OPTIONAL: ${{ github.event.pull_request.head.repo.fork && '1' || '' }}
+        run: scripts/check-public-surface.sh
 
   # ===========================================================================
   # Test: Shell script syntax, BATS tests

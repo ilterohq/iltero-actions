@@ -167,14 +167,15 @@ scanner_program() {
 # PATH that holds only system folders, a home folder and a temporary folder
 # of their own, and the job's network settings.
 scrubbed_environment() {
-  local folder name
+  local folder home name
   folder="$(scan_folder)" || return 1
+  home="${folder}/home"
   echo "PATH=${SCRUBBED_PATH}"
-  echo "HOME=${folder}/home"
+  echo "HOME=${home}"
   echo "TMPDIR=${folder}/temporary"
-  echo "XDG_CONFIG_HOME=${folder}/home/.config"
-  echo "XDG_CACHE_HOME=${folder}/home/.cache"
-  echo "XDG_DATA_HOME=${folder}/home/.local/share"
+  echo "XDG_CONFIG_HOME=${home}/.config"
+  echo "XDG_CACHE_HOME=${home}/.cache"
+  echo "XDG_DATA_HOME=${home}/.local/share"
   for name in "${NETWORK_SETTINGS[@]}"; do
     [[ -z "${!name:-}" ]] || echo "${name}=${!name}"
   done

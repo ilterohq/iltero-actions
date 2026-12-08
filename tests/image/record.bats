@@ -713,7 +713,7 @@ run_post_verify() {
   local input
   grep -qF "image/record.sh\" check \"\${STAGE}\"" "${REPO_ROOT}/record-image/action.yml"
   grep -qF "image/record.sh\" run \"\${STAGE}\"" "${REPO_ROOT}/record-image/action.yml"
-  for input in STAGE IMAGE APPLICATION ENVIRONMENT UNIT BUILD_METADATA IMAGE_INDEX IMAGE_LAYOUT ATTESTATION TEST_REPORTS SCANNER_REPORTS SCANNER_PACKAGE_LISTS VULNERABILITY_DATABASE_METADATA JAVA_DATABASE_METADATA VULNERABILITY_DATABASE_AGE_LIMIT_DAYS CLUSTER_ID WORKLOAD_BEFORE_PODS_LISTING PODS POD_OWNERS WORKLOAD_AFTER_PODS_LISTING RECORDS_DIRECTORY ARTIFACT_NAME STORE_RECORDS FAIL_ON_FAILED_ASSERTIONS OPERATOR_TRUST_FILE; do
+  for input in STAGE IMAGE APPLICATION ENVIRONMENT UNIT BUILD_METADATA IMAGE_INDEX IMAGE_LAYOUT ATTESTATION TEST_REPORTS SCANNER_REPORTS SCANNER_PACKAGE_LISTS VULNERABILITY_DATABASE_METADATA JAVA_DATABASE_METADATA VULNERABILITY_DATABASE_AGE_LIMIT_DAYS CLUSTER_ID WORKLOAD_BEFORE_PODS_LISTING PODS POD_OWNERS WORKLOAD_AFTER_PODS_LISTING RECORDS_DIRECTORY ARTIFACT_NAME STORE_RECORDS FAIL_ON_FAILED_ASSERTIONS; do
     grep -qE "^        ${input}: \\$\\{\\{ inputs\\.[a-z-]+ \\}\\}$" "${REPO_ROOT}/record-image/action.yml"
   done
   for input in stage environment image-layout scanner-reports scanner-package-lists vulnerability-database-metadata java-database-metadata vulnerability-database-age-limit-days cluster-id workload-before-pods-listing pods pod-owners workload-after-pods-listing fail-on-failed-assertions; do
@@ -743,13 +743,6 @@ run_post_verify() {
   [ "${status}" -eq 0 ]
   grep -qx "records-directory=${RUNNER_TEMP}/iltero-image-records/$(stack_folder_name)" "${GITHUB_OUTPUT}"
   [ "$(stack_folder_name)" != "${STACK_FOLDER}" ]
-}
-
-@test "an operator-trust-file input that names no file stops the step before the CLI checks the stage" {
-  OPERATOR_TRUST_FILE=missing.json run "${RECORD}" run plan
-  [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The operator-trust-file input names no file: 'missing.json'."* ]]
-  ! check_call || false
 }
 
 # --- record verify -----------------------------------------------------------
@@ -866,12 +859,7 @@ run_local_plan() {
   grep -qx "iltero record verify ${DEPLOYMENTS}/units/root" "${STUB_LOG}"
 }
 
-@test "record verify gets the operator trust file the step names, and no trust file the job set itself" {
-  echo '{}' > trust.json
-  OPERATOR_TRUST_FILE=trust.json run_local_plan
-  [ "${status}" -eq 0 ]
-  grep -qx "trust file: ${PROJECT}/trust.json" "${STUB_LOG}"
-  : > "${STUB_LOG}"
+@test "record verify gets no operator trust file, even one the job set" {
   ILTERO_OPERATOR_TRUST_FILE=/elsewhere/trust.json run_local_plan
   [ "${status}" -eq 0 ]
   grep -qx "trust file: " "${STUB_LOG}"

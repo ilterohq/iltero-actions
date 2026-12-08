@@ -233,10 +233,15 @@ TERRAFORM_CHECKSUMS="${REPO_ROOT}/scripts/iac/tools/terraform/checksums.sha256"
   grep -q '|| { echo "::error::Could not reach ${CLI_REPOSITORY}."; exit 1; }' <<< "${check}"
 }
 
-@test "each action that takes an operator trust file or a run statement passes it to its script" {
-  local action
-  for action in deploy record-iac record-image verify; do
-    grep -qxF '        OPERATOR_TRUST_FILE: ${{ inputs.operator-trust-file }}' "${REPO_ROOT}/${action}/action.yml"
-  done
+@test "verify passes its run statement to its script" {
   grep -qxF '        RUN_STATEMENT: ${{ inputs.run-statement }}' "${REPO_ROOT}/verify/action.yml"
+}
+
+@test "every script an action runs loads the shared helpers, which clear the operator trust file setting" {
+  local script count=0
+  while IFS= read -r script; do
+    grep -qE '^source "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/(\.\./)?lib/common\.sh"$' "${REPO_ROOT}/${script}"
+    count=$((count + 1))
+  done < <(cat "${REPO_ROOT}"/*/action.yml | grep -oE 'scripts/[A-Za-z0-9_/.-]+\.sh' | sort -u)
+  [ "${count}" -gt 0 ]
 }

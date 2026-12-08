@@ -50,7 +50,6 @@ cmd_run() {
   [[ "${out}" == /* ]] || out="./${out}"
   [[ -d "${out}" ]] || die "The records directory '${given}' does not exist. Pass the records-directory output of the deploy or record-iac action."
   require_environment_name "${ENVIRONMENT:-}"
-  set_operator_trust_file
   # The run statement, which the server signs when a run ends, when the step
   # gives one. The CLI checks each unit's record against it.
   local statement statement_args=()

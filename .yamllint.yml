@@ -45,9 +45,5 @@ rules:
     max-spaces-before: 0
     max-spaces-after: 1
 
-ignore: |
-  # Ignore implementation docs (not production code)
-  implementation-docs/
-  implementation_docs/
-  # Ignore node_modules if present
-  node_modules/
+# Skip the paths .gitignore lists.
+ignore-from-file: .gitignore

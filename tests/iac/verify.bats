@@ -424,13 +424,7 @@ STUB
   ! grep -q "^iltero record" "${STUB_LOG}" || false
 }
 
-@test "the operator trust file the step names reaches every CLI call, and no operator trust file reaches the CLI without the input" {
-  echo '{}' > operator.json
-  OPERATOR_TRUST_FILE=operator.json run "${VERIFY}" run "${OUT}"
-  [ "${status}" -eq 0 ]
-  [ "$(grep -c "^iltero record" "${STUB_LOG}")" -gt 0 ]
-  [ "$(grep -c "^iltero record" "${STUB_LOG}")" -eq "$(grep -c "^iltero record.* OPERATOR=${STACK}/operator.json$" "${STUB_LOG}")" ]
-  : > "${STUB_LOG}"
+@test "no CLI call gets an operator trust file, even one the job set" {
   ILTERO_OPERATOR_TRUST_FILE=/elsewhere.json run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
   [ "$(grep -c "^iltero record" "${STUB_LOG}")" -gt 0 ]

@@ -54,6 +54,7 @@ STAGE
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
 #!/bin/bash
 echo "iltero $*" >> "${STUB_LOG}"
+[[ -z "${ILTERO_OPERATOR_TRUST_FILE+set}" ]] || echo "operator trust file reached the CLI" >> "${STUB_LOG}"
 if [[ "$1 $2" == "scanners install" ]]; then
   echo "scanners install ILTERO_CACHE_DIR=${ILTERO_CACHE_DIR}" >> "${STUB_LOG}"
   echo "Trivy <installed>"
@@ -937,9 +938,9 @@ stage_call() {
   ! grep -q "scanners install" "${STUB_LOG}" || false
 }
 
-@test "an operator-trust-file input that names no file stops the step before the CLI checks the stage" {
-  OPERATOR_TRUST_FILE=missing.json run "${RECORD}" run plan
-  [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The operator-trust-file input names no file: 'missing.json'."* ]]
-  ! grep -q "^iltero iac check" "${STUB_LOG}" || false
+@test "no CLI call in the plan stage gets an operator trust file, even one the job set" {
+  ILTERO_OPERATOR_TRUST_FILE=/elsewhere/operator.json run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  grep -q "^iltero iac check --stage=plan " "${STUB_LOG}"
+  ! grep -q "operator trust file reached the CLI" "${STUB_LOG}" || false
 }

@@ -63,7 +63,7 @@ on:
 permissions: {}
 
 env:
-  ILTERO_API_URL: https://api.iltero.io/v1
+  ILTERO_API_URL: https://api.iltero.com/v1
   APPLICATION: api
   # The CPU architectures the image is built for, separated by commas with no
   # spaces.
@@ -144,7 +144,7 @@ jobs:
       - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: arn:aws:iam::123456789012:role/iltero-records
+          role-to-assume: arn:aws:iam::111122223333:role/iltero-records
           aws-region: eu-west-1
       - uses: ilterohq/iltero-actions/record-image@0000000000000000000000000000000000000000 # v0.3.0
         with:

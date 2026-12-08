@@ -123,7 +123,7 @@ aws_unit() {
   {
     echo 'provider "aws" {'
     echo '  region = "eu-west-1"'
-    [[ -z "${role}" ]] || echo '  assume_role { role_arn = "arn:aws:iam::123456789012:role/deploy" }'
+    [[ -z "${role}" ]] || echo '  assume_role { role_arn = "arn:aws:iam::111122223333:role/deploy" }'
     echo '}'
   } > "${dir}/main.tf"
   touch "${dir}/.terraform.lock.hcl"
@@ -386,7 +386,7 @@ provider "aws" {
   alias  = "east" # the second region
   region = "us-east-1"
   assume_role {
-    role_arn = "arn:aws:iam::123456789012:role/deploy"
+    role_arn = "arn:aws:iam::111122223333:role/deploy"
   }
   default_tags {
     tags = { team = "platform" }

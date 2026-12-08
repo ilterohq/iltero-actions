@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-GitHub Actions that run [Iltero](https://iltero.io) in a GitHub workflow. They install the Iltero command-line tool
+GitHub Actions that run [Iltero](https://iltero.com) in a GitHub workflow. They install the Iltero command-line tool
 (CLI) and Terraform, run Terraform, and hand each plan, deployment and pushed container image to the CLI. The CLI
 checks each change and writes a record of it, the Change Assurance Record: what was checked, against which inputs, and
 with which result.

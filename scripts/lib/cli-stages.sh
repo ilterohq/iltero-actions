@@ -115,19 +115,6 @@ absolute_file_path() {
   echo "${dir}/$(basename -- "${path}")"
 }
 
-# Gives the CLI the operator trust file that the operator-trust-file input
-# names in OPERATOR_TRUST_FILE: the file that lists the signing keys of a
-# self-hosted Iltero server. The CLI reads it only when it checks something
-# that server signed. The input is the only source of the setting, so the
-# action clears one the job set some other way. Stops unless the input is
-# empty or names a file.
-set_operator_trust_file() {
-  unset ILTERO_OPERATOR_TRUST_FILE
-  [[ -n "${OPERATOR_TRUST_FILE:-}" ]] || return 0
-  ILTERO_OPERATOR_TRUST_FILE="$(absolute_file_path operator-trust-file "${OPERATOR_TRUST_FILE}")" || exit 1
-  export ILTERO_OPERATOR_TRUST_FILE
-}
-
 # The CLI options for the scanner-reports input, which
 # add_scanner_report_options fills.
 SCANNER_REPORT_OPTIONS=()

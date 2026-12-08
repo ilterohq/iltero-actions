@@ -82,6 +82,7 @@ STUB
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
 #!/bin/bash
 echo "iltero $*" >> "${STUB_LOG}"
+[[ -z "${ILTERO_OPERATOR_TRUST_FILE+set}" ]] || echo "operator trust file reached the CLI" >> "${STUB_LOG}"
 if [[ "$1 $2" == "scanners install" ]]; then
   echo "scanners install ILTERO_CACHE_DIR=${ILTERO_CACHE_DIR}" >> "${STUB_LOG}"
   echo "Trivy <installed>"
@@ -1347,9 +1348,9 @@ deploy() {
   [ ! -s "${GITHUB_OUTPUT}" ]
 }
 
-@test "an operator-trust-file input that names no file stops the deploy before Terraform or the CLI's check runs" {
-  OPERATOR_TRUST_FILE=missing.json deploy
-  [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The operator-trust-file input names no file: 'missing.json'."* ]]
-  ! grep -qE "^(terraform|iltero iac)" "${STUB_LOG}" || false
+@test "no CLI call in the deploy gets an operator trust file, even one the job set" {
+  ILTERO_OPERATOR_TRUST_FILE=/elsewhere/operator.json deploy
+  [ "${status}" -eq 0 ]
+  grep -q "^iltero iac check" "${STUB_LOG}"
+  ! grep -q "operator trust file reached the CLI" "${STUB_LOG}" || false
 }

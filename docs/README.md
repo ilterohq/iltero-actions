@@ -333,16 +333,6 @@ writer vouches for it. The record does not verify when the statement lists it as
 example a statement of another run. The Verify cell then reads `does not verify`, and the step fails. When the input
 is empty, the action passes no run statement.
 
-## Self-hosted Iltero Platform
-
-A self-hosted Iltero Platform signs with its own keys. An operator trust file lists them, in the format that
-`iltero-schemas` defines. Give its path in the `operator-trust-file` input of `deploy`, `record-iac`, `record-image`
-and `verify`. A relative path is relative to `project-directory`. The action gives the file to the CLI, which trusts
-its keys beside Iltero's own. The CLI reads the file only when it checks something that server signed, such as the
-assertion bundle of a tracked run or a run statement. When the CLI refuses the file, the step fails. When the input is
-empty, the action gives the CLI no operator trust file, even one the job sets in `ILTERO_OPERATOR_TRUST_FILE`. A
-project that uses the hosted Iltero Platform needs no operator trust file.
-
 ## What a job needs
 
 - **`permissions: {}`** at the workflow level, and per-job permissions that grant only what the job needs.
@@ -355,8 +345,6 @@ project that uses the hosted Iltero Platform needs no operator trust file.
 - **`ILTERO_API_URL`**, the address of Iltero Platform, in a workflow that calls it. It is the only Iltero setting.
   It must be the same address as `platform.api_url` in `.iltero/config.yml`. Otherwise every CLI command that talks
   to Iltero Platform refuses to run. The job holds no Iltero secret.
-- **An operator trust file the CLI accepts**, in a job that sets `operator-trust-file`. The Iltero CLI's command
-  reference lists the rules, under "Operator trust file".
 - **Cloud credentials** in a job that sets `store-records: true`. The CLI keeps each record in the run's artifact
   store, the bucket that Iltero Platform names for the run, with the job's own credentials. On AWS, set them with
   `aws-actions/configure-aws-credentials` and OpenID Connect (OIDC) before the step. Grant the role only the
@@ -420,12 +408,14 @@ git ls-files -z -- '*.py' | xargs -0 -r python3 -I -m py_compile
 git ls-files -z | python3 -I scripts/find-nul-bytes.py
 find scripts -name '*.sh' -type f -print0 | xargs -0 -n1 bash -n
 bats -r tests/
+scripts/check-public-surface.sh
 npx -y markdownlint-cli2@0.23.2 README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md CODE_OF_CONDUCT.md \
   docs/*.md examples/*.md .github/*.md
 ```
 
-The Python lines check the syntax of every Python file and that no file holds a NUL byte. The `bash -n` line checks
-the syntax of every shell script under `scripts/`. CI also scans the repository for secrets with TruffleHog. It also
-runs the `setup`, `preview` and `record-iac` actions on a small Terraform project in `tests/e2e/stack`, which needs no
-cloud and is not linked to Iltero Platform. These two checks run only in CI. See [CONTRIBUTING.md](../CONTRIBUTING.md)
-for the pull request process.
+The Python lines check the syntax of every Python file and that no file holds a NUL byte. The `bash -n` line checks the
+syntax of every shell script under `scripts/`. `scripts/check-public-surface.sh` checks that no tracked file holds a
+credential, a personal path, a cloud account ID or a link to a gitignored path. CI also scans the repository for secrets
+with TruffleHog. It also runs the `setup`, `preview` and `record-iac` actions on a small Terraform project in
+`tests/e2e/stack`, which needs no cloud and is not linked to Iltero Platform. These two checks run only in CI. See
+[CONTRIBUTING.md](../CONTRIBUTING.md) for the pull request process.
