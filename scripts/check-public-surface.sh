@@ -117,7 +117,7 @@ fi
 # 2. Every tracked path is one the repository may publish. No tracked path is
 #    the private pattern file, a credential file, an instruction file for
 #    coding agents, or a match of a private pattern.
-readonly ALLOWED_PATHS='^(close/|comment/|deploy/|preview/|record-iac/|record-image/|scan-image/|setup/|verify/|scripts/|examples/|docs/|tests/|\.github/|README\.md$|CHANGELOG\.md$|CONTRIBUTING\.md$|CODE_OF_CONDUCT\.md$|SECURITY\.md$|LICENSE$|\.gitignore$|\.gitattributes$|\.editorconfig$|\.markdownlint\.json$|\.shellcheckrc$|\.yamllint\.yml$)'
+readonly ALLOWED_PATHS='^(action\.yml$|close/|comment/|deploy/|preview/|record-iac/|record-image/|scan-image/|verify/|pins/|scripts/|examples/|docs/|tests/|\.github/|README\.md$|CHANGELOG\.md$|CONTRIBUTING\.md$|CODE_OF_CONDUCT\.md$|SECURITY\.md$|LICENSE$|\.gitignore$|\.gitattributes$|\.editorconfig$|\.markdownlint\.json$|\.shellcheckrc$|\.yamllint\.yml$)'
 readonly CREDENTIAL_FILES='(^|/)(\.env[^/]*|[^/]*\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa)[^/]*)$'
 readonly AGENT_FILES='(^|/)(CLAUDE|AGENTS)\.md$'
 while IFS= read -r -d '' path; do

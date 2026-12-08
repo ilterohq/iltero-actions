@@ -24,7 +24,7 @@ runs:
   steps:
     - name: Check the event and the runner
       shell: bash
-      run: '"${GITHUB_ACTION_PATH}/../scripts/setup.sh" check'
+      run: '"${GITHUB_ACTION_PATH}/scripts/setup.sh" check'
 
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -34,4 +34,4 @@ runs:
     - name: Install the Iltero CLI
       id: cli
       shell: bash
-      run: '"${GITHUB_ACTION_PATH}/../scripts/setup.sh" cli'
+      run: '"${GITHUB_ACTION_PATH}/scripts/setup.sh" cli'

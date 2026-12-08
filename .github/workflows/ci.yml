@@ -314,7 +314,7 @@ jobs:
       # These steps run the actions from this checkout. zizmor asks for
       # GitHub's newer "$/" form of these paths, which actionlint rejects.
       - name: Set up Iltero
-        uses: ./setup # zizmor: ignore[self-repository]
+        uses: ./ # zizmor: ignore[self-repository]
 
       - name: Preview the test stack
         id: preview

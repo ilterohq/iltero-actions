@@ -6,11 +6,37 @@ load test_helper
 
 # Prints every action, workflow and example workflow file, one per line.
 yaml_files() {
-  cd "${REPO_ROOT}" && git ls-files --cached --others --exclude-standard -- '*/action.yml' '.github/workflows/*.yml' 'examples/*/*.yml'
+  cd "${REPO_ROOT}" && git ls-files --cached --others --exclude-standard -- 'action.yml' '*/action.yml' '.github/workflows/*.yml' 'examples/*/*.yml'
 }
 
+# Prints every action file: the setup action at the repository's root, and
+# each other action in its own folder.
 action_files() {
-  cd "${REPO_ROOT}" && git ls-files --cached --others --exclude-standard -- '*/action.yml'
+  cd "${REPO_ROOT}" && git ls-files --cached --others --exclude-standard -- 'action.yml' '*/action.yml'
+}
+
+@test "the setup action is the action at the repository's root, and the action files include it" {
+  grep -qx 'name: Iltero Setup' "${REPO_ROOT}/action.yml"
+  action_files | grep -qx 'action.yml'
+  [ ! -e "${REPO_ROOT}/setup" ]
+}
+
+@test "Dependabot lists only folders that exist" {
+  local directory count=0
+  while IFS= read -r directory; do
+    [ -d "${REPO_ROOT}${directory}" ] || { echo "${directory} does not exist"; false; }
+    count=$((count + 1))
+  done < <(sed -n 's/^      - "\(\/[^"]*\)"$/\1/p' "${REPO_ROOT}/.github/dependabot.yml")
+  [ "${count}" -gt 0 ]
+}
+
+@test "every action runs the shared scripts of its own commit, found from its own folder" {
+  local file prefix bad=""
+  while IFS= read -r file; do
+    if [ "${file}" = "action.yml" ]; then prefix='${GITHUB_ACTION_PATH}/scripts/'; else prefix='${GITHUB_ACTION_PATH}/../scripts/'; fi
+    bad+="$(grep -nE 'scripts/[A-Za-z0-9_/.-]+\.(sh|py)' "${REPO_ROOT}/${file}" | grep -vF "${prefix}" | sed "s|^|${file}:|")"
+  done < <(action_files)
+  [ -z "${bad}" ] || { echo "${bad}"; false; }
 }
 
 @test "every uses: names a full commit SHA with a version comment" {
@@ -44,12 +70,12 @@ action_files() {
 }
 
 @test "no action or action script uses jq or yq" {
-  run bash -c "cd '${REPO_ROOT}' && grep -rnwE 'jq|yq' --include='*.sh' --include='*.py' --include=action.yml scripts */action.yml"
+  run bash -c "cd '${REPO_ROOT}' && grep -rnwE 'jq|yq' --include='*.sh' --include='*.py' --include=action.yml scripts action.yml */action.yml"
   [ "${status}" -eq 1 ] || { echo "${output}"; false; }
 }
 
 @test "every script runs Python isolated from the folder it runs in" {
-  run bash -c "cd '${REPO_ROOT}' && grep -rnE --include='*.sh' --include=action.yml 'python[0-9.]*\"? ' scripts */action.yml | grep -vE 'python[0-9.]*\"? -I '"
+  run bash -c "cd '${REPO_ROOT}' && grep -rnE --include='*.sh' --include=action.yml 'python[0-9.]*\"? ' scripts action.yml */action.yml | grep -vE 'python[0-9.]*\"? -I '"
   [ "${status}" -eq 1 ] || { echo "${output}"; false; }
 }
 
@@ -94,7 +120,7 @@ TERRAFORM_CHECKSUMS="${REPO_ROOT}/scripts/iac/tools/terraform/checksums.sha256"
 }
 
 @test "no script reads the CLI's records or contract package itself" {
-  run bash -c "cd '${REPO_ROOT}' && grep -rnE 'iltero_schemas|expected_stages|json\.load\(record' --include='*.sh' --include=action.yml scripts */action.yml"
+  run bash -c "cd '${REPO_ROOT}' && grep -rnE 'iltero_schemas|expected_stages|json\.load\(record' --include='*.sh' --include=action.yml scripts action.yml */action.yml"
   [ "${status}" -eq 1 ] || { echo "${output}"; false; }
 }
 
@@ -133,7 +159,7 @@ TERRAFORM_CHECKSUMS="${REPO_ROOT}/scripts/iac/tools/terraform/checksums.sha256"
 }
 
 @test "the CLI and iltero-schemas are each pinned to one full commit" {
-  local sources="${REPO_ROOT}/setup/cli-sources.txt"
+  local sources="${REPO_ROOT}/pins/cli-sources.txt"
   run grep -vcE '^iltero-(schemas|cli) [0-9a-f]{40}$' "${sources}"
   [ "${output}" = "0" ]
   [ "$(grep -c '^iltero-cli ' "${sources}")" -eq 1 ]
@@ -164,7 +190,7 @@ TERRAFORM_CHECKSUMS="${REPO_ROOT}/scripts/iac/tools/terraform/checksums.sha256"
     [ "$(grep -c '^ *working-directory:' "${file}")" = "$(grep -c 'working-directory: ${{ inputs.project-directory }}' "${file}")" ] \
       || { echo "${action} has a step that does not run in project-directory"; false; }
   done
-  run grep -rn 'inputs\.working-directory\|^  working-directory:' "${REPO_ROOT}"/*/action.yml
+  run grep -rn 'inputs\.working-directory\|^  working-directory:' "${REPO_ROOT}"/action.yml "${REPO_ROOT}"/*/action.yml
   [ "${status}" -eq 1 ]
 }
 
@@ -242,6 +268,6 @@ TERRAFORM_CHECKSUMS="${REPO_ROOT}/scripts/iac/tools/terraform/checksums.sha256"
   while IFS= read -r script; do
     grep -qE '^source "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/(\.\./)?lib/common\.sh"$' "${REPO_ROOT}/${script}"
     count=$((count + 1))
-  done < <(cat "${REPO_ROOT}"/*/action.yml | grep -oE 'scripts/[A-Za-z0-9_/.-]+\.sh' | sort -u)
+  done < <(cat "${REPO_ROOT}"/action.yml "${REPO_ROOT}"/*/action.yml | grep -oE 'scripts/[A-Za-z0-9_/.-]+\.sh' | sort -u)
   [ "${count}" -gt 0 ]
 }

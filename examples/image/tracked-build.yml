@@ -141,7 +141,7 @@ jobs:
         with:
           name: image-build
           path: ${{ runner.temp }}/build
-      - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+      - uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: arn:aws:iam::111122223333:role/iltero-records

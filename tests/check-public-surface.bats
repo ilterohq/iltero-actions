@@ -57,6 +57,13 @@ run_gate() {
   [ "${lines[${#lines[@]}-1]}" = "public surface: ok" ]
 }
 
+@test "the root action and the pins folder may be published" {
+  write action.yml "name: x"
+  write pins/cli-sources.txt "x"
+  gate
+  [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+}
+
 @test "the repository itself passes the check" {
   run env -u GITHUB_ACTIONS PUBLIC_SURFACE_PRIVATE_PATTERNS= bash -c 'cd "$1" && scripts/check-public-surface.sh' _ "${REPO_ROOT}"
   [ "${status}" -eq 0 ]
@@ -65,6 +72,7 @@ run_gate() {
 @test "each rule refuses its case" {
   local cases=(
     "notes.txt|x|outside the folders and files the repository publishes"
+    "setup/x.txt|x|outside the folders and files the repository publishes"
     "docs/CLAUDE.md|x|agent instruction file is tracked"
     "docs/AGE""NTS.md|x|agent instruction file is tracked"
     "scripts/deploy.pem|x|credential file is tracked"

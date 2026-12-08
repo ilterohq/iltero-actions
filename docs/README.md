@@ -8,7 +8,8 @@
    with that release's version. Use the same release for every action.
 3. Replace the example values: branches, environments, deploy role and region.
 
-Run `setup` first in every job that uses an Iltero action, except `comment`. `setup` installs the Iltero CLI and its
+Run `setup` first in every job that uses an Iltero action, except `comment`. `setup` is the action at the repository
+root, so a step names it `ilterohq/iltero-actions@<sha>`, with no folder. It installs the Iltero CLI and its
 evaluator. `deploy` and `preview` install the infrastructure-as-code (IaC) tool themselves: the tool that their `tool`
 input names, at the version that their `tool-version` input names. `terraform` is the only supported tool, and the
 default. When `tool-version` is empty, they install the version the action pins for the tool: Terraform 1.17.3. They
@@ -239,7 +240,7 @@ keeps it, and the reports list the image's vulnerabilities.
     scanners: grype
     registry-username: ${{ github.actor }}
     registry-password: ${{ secrets.GITHUB_TOKEN }}
-- uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+- uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
 - uses: ilterohq/iltero-actions/record-image@0000000000000000000000000000000000000000 # v0.3.0
   with:
     stage: plan

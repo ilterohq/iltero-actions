@@ -301,7 +301,7 @@ job() {
 
 @test "the scheduled checks audit with the same Python version the setup action installs the CLI with" {
   local setup_version workflow_version
-  setup_version="$(grep -E '^ +python-version:' "${REPO_ROOT}/setup/action.yml" | tr -d "\"' " | cut -d: -f2)"
+  setup_version="$(grep -E '^ +python-version:' "${REPO_ROOT}/action.yml" | tr -d "\"' " | cut -d: -f2)"
   workflow_version="$(grep -E '^ +python-version:' "${WORKFLOW}" | tr -d "\"' " | cut -d: -f2)"
   [ -n "${setup_version}" ]
   [ "$(wc -l <<< "${setup_version}")" -eq 1 ]

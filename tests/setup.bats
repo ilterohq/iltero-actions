@@ -14,16 +14,20 @@ readonly SCHEMAS_COMMIT="2222222222222222222222222222222222222222"
 setup() {
   make_runner
   stub_curl
-  export GITHUB_ACTION_PATH="${BATS_TEST_TMPDIR}/setup"
-  mkdir -p "${GITHUB_ACTION_PATH}"
-  SETUP="${REPO_ROOT}/scripts/setup.sh"
+  # setup.sh reads the pins from the pins/ folder beside its own folder, so
+  # each test runs a copy of the scripts with pins of its own.
+  local tree="${BATS_TEST_TMPDIR}/tree"
+  mkdir -p "${tree}/pins"
+  cp -R "${REPO_ROOT}/scripts" "${tree}/"
+  SETUP="${tree}/scripts/setup.sh"
+  PINS="${tree}/scripts/../pins"
 }
 
 # Pins and stubs for the CLI install. The python3 stub creates a virtual
 # environment whose python and iltero commands are stubs too.
 cli_release() {
-  printf 'iltero-schemas %s\niltero-cli %s\n' "${SCHEMAS_COMMIT}" "${CLI_COMMIT}" > "${GITHUB_ACTION_PATH}/cli-sources.txt"
-  printf 'typer==0.27.2 \\\n    --hash=sha256:%s\n' "$(printf 'a%.0s' {1..64})" > "${GITHUB_ACTION_PATH}/cli-requirements.txt"
+  printf 'iltero-schemas %s\niltero-cli %s\n' "${SCHEMAS_COMMIT}" "${CLI_COMMIT}" > "${PINS}/cli-sources.txt"
+  printf 'typer==0.27.2 \\\n    --hash=sha256:%s\n' "$(printf 'a%.0s' {1..64})" > "${PINS}/cli-requirements.txt"
   echo "opa evaluator" > "${FIXTURES}/opa_linux_amd64_static"
   OPA_SHA="$(sha256_of "${FIXTURES}/opa_linux_amd64_static")"
   export OPA_SHA
@@ -116,14 +120,14 @@ chmod +x "$4/bin/python" "$4/bin/iltero"'
 }
 
 @test "the setup action installs no Terraform" {
-  ! grep -qi terraform "${REPO_ROOT}/setup/action.yml" || false
+  ! grep -qi terraform "${REPO_ROOT}/action.yml" || false
 }
 
 # --- cli ---------------------------------------------------------------------
 
 @test "cli fails when the release pins no requirements" {
   cli_release
-  rm "${GITHUB_ACTION_PATH}/cli-requirements.txt"
+  rm "${PINS}/cli-requirements.txt"
   run "${SETUP}" cli
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"pins no Iltero CLI"* ]]
@@ -131,14 +135,14 @@ chmod +x "$4/bin/python" "$4/bin/iltero"'
 
 @test "cli fails when the release pins no source commits" {
   cli_release
-  rm "${GITHUB_ACTION_PATH}/cli-sources.txt"
+  rm "${PINS}/cli-sources.txt"
   run "${SETUP}" cli
   [ "${status}" -eq 1 ]
 }
 
 @test "cli refuses a pinned commit that is not a full commit" {
   cli_release
-  printf 'iltero-schemas main\niltero-cli %s\n' "${CLI_COMMIT}" > "${GITHUB_ACTION_PATH}/cli-sources.txt"
+  printf 'iltero-schemas main\niltero-cli %s\n' "${CLI_COMMIT}" > "${PINS}/cli-sources.txt"
   run "${SETUP}" cli
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"not a full commit"* ]]
@@ -148,7 +152,7 @@ chmod +x "$4/bin/python" "$4/bin/iltero"'
   cli_release
   run "${SETUP}" cli
   [ "${status}" -eq 0 ]
-  grep -q -- "--require-hashes --no-deps --only-binary :all: -r ${GITHUB_ACTION_PATH}/cli-requirements.txt" "${STUB_LOG}"
+  grep -q -- "--require-hashes --no-deps --only-binary :all: -r ${PINS}/cli-requirements.txt" "${STUB_LOG}"
 }
 
 @test "cli installs the CLI and the contract from their pinned commits" {
@@ -168,7 +172,7 @@ chmod +x "$4/bin/python" "$4/bin/iltero"'
 
 @test "cli reads a pins file whose last line has no newline" {
   cli_release
-  printf 'iltero-schemas %s\niltero-cli %s' "${SCHEMAS_COMMIT}" "${CLI_COMMIT}" > "${GITHUB_ACTION_PATH}/cli-sources.txt"
+  printf 'iltero-schemas %s\niltero-cli %s' "${SCHEMAS_COMMIT}" "${CLI_COMMIT}" > "${PINS}/cli-sources.txt"
   run "${SETUP}" cli
   [ "${status}" -eq 0 ]
   grep -q "iltero-cli.git@${CLI_COMMIT}" "${STUB_LOG}"

@@ -9,7 +9,7 @@
 #       Succeeds when the run is on main, VERSION is vMAJOR.MINOR.PATCH (with
 #       an optional pre-release or build suffix), no tag VERSION exists yet,
 #       CHANGELOG.md has a section for VERSION, and each commit that
-#       setup/cli-sources.txt pins is on the main branch of its repository,
+#       pins/cli-sources.txt pins is on the main branch of its repository,
 #       found at SOURCES_URL/<name>.git.
 #   release-check.sh notes VERSION
 #       Prints the body of CHANGELOG.md's section for VERSION.
@@ -26,7 +26,7 @@ readonly RELEASE_VERSION_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?(\+[A
 # The branch every release is made from.
 readonly RELEASE_BRANCH="main"
 readonly CHANGELOG_FILE="CHANGELOG.md"
-readonly PINNED_SOURCES_FILE="setup/cli-sources.txt"
+readonly PINNED_SOURCES_FILE="pins/cli-sources.txt"
 
 # Stops unless VERSION has the form of a release version.
 require_release_version() {

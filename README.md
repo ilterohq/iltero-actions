@@ -7,7 +7,13 @@ GitHub Actions that run [Iltero](https://iltero.com) in a GitHub workflow. They 
 checks each change and writes a record of it, the Change Assurance Record: what was checked, against which inputs, and
 with which result.
 
-Pin each action to the commit SHA of a release, as [`docs/README.md`](docs/README.md) explains.
+Pin each action to the commit SHA of a release, as [`docs/README.md`](docs/README.md) explains. `setup` is the action
+at the repository root. Every other action is in a folder of its own:
+
+```yaml
+- uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+- uses: ilterohq/iltero-actions/deploy@0000000000000000000000000000000000000000 # v0.3.0
+```
 
 ## Terms
 
@@ -48,7 +54,7 @@ whether the environment is production. The `close` action closes the run. A chec
 
 | Action | Purpose |
 | --- | --- |
-| `setup` | Install the Iltero CLI and its evaluator, at pinned, checksum-verified versions |
+| `setup` (`ilterohq/iltero-actions`) | Install the Iltero CLI and its evaluator, at pinned, checksum-verified versions |
 | `deploy` | Install the IaC tool, then plan, check and apply each unit of a stack: in a tracked run when the project is linked to Iltero Platform, locally (on the runner) when it is not. After the apply, check that the deployed resources still match what the apply left, for each unit whose plan-stage record says the check is required |
 | `record-iac` | Record one stage of one unit's Terraform change in a job that runs Terraform itself: after plan, before apply, after apply, or a check of the deployed resources after the apply |
 | `scan-image` | Scan a pushed container image for known vulnerabilities, for the record of a local run. It copies the image from its registry by its digest and scans each platform image with Grype, Trivy or both, at the versions and with the settings the Iltero CLI reads. Its outputs are the files `record-image` takes |

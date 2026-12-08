@@ -20,7 +20,7 @@ setup() {
     git -C "${SOURCES}/${name}.git" checkout -q main
   done
   CHECKOUT="${BATS_TEST_TMPDIR}/checkout"
-  mkdir -p "${CHECKOUT}/setup"
+  mkdir -p "${CHECKOUT}/pins"
   cd "${CHECKOUT}" || return
   git init -q -b main
   git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "release candidate"
@@ -50,7 +50,7 @@ pin_on_main() {
   {
     echo "iltero-schemas $(git -C "${SOURCES}/iltero-schemas.git" rev-parse main)"
     echo "iltero-cli $(git -C "${SOURCES}/iltero-cli.git" rev-parse main)"
-  } > setup/cli-sources.txt
+  } > pins/cli-sources.txt
 }
 
 @test "a commit on main with a new version, its changelog section and pins on main can be released" {
@@ -104,7 +104,7 @@ pin_on_main() {
 }
 
 @test "a pin that is not on its repository's main branch is refused" {
-  echo "iltero-cli $(git -C "${SOURCES}/iltero-cli.git" rev-parse feature)" > setup/cli-sources.txt
+  echo "iltero-cli $(git -C "${SOURCES}/iltero-cli.git" rev-parse feature)" > pins/cli-sources.txt
   run "${CHECK}" check v0.3.0 "${SOURCES}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"pins iltero-cli at"* ]]
@@ -112,7 +112,7 @@ pin_on_main() {
 }
 
 @test "a repository that cannot be fetched stops the check, and its folder is removed" {
-  echo "iltero-missing $(git -C "${SOURCES}/iltero-cli.git" rev-parse main)" > setup/cli-sources.txt
+  echo "iltero-missing $(git -C "${SOURCES}/iltero-cli.git" rev-parse main)" > pins/cli-sources.txt
   export TMPDIR="${BATS_TEST_TMPDIR}/tmp"
   mkdir -p "${TMPDIR}"
   run "${CHECK}" check v0.3.0 "${SOURCES}"
@@ -122,18 +122,18 @@ pin_on_main() {
 }
 
 @test "a pin file with a malformed line, or with no pin, is refused" {
-  echo "iltero-cli main" > setup/cli-sources.txt
+  echo "iltero-cli main" > pins/cli-sources.txt
   run "${CHECK}" check v0.3.0 "${SOURCES}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"must be a repository name and a 40-character commit ID"* ]]
-  : > setup/cli-sources.txt
+  : > pins/cli-sources.txt
   run "${CHECK}" check v0.3.0 "${SOURCES}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"pins no repository"* ]]
 }
 
 @test "a pin file's last line counts even with no newline at its end" {
-  printf 'iltero-cli %s' "$(git -C "${SOURCES}/iltero-cli.git" rev-parse feature)" > setup/cli-sources.txt
+  printf 'iltero-cli %s' "$(git -C "${SOURCES}/iltero-cli.git" rev-parse feature)" > pins/cli-sources.txt
   run "${CHECK}" check v0.3.0 "${SOURCES}"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"which is not on the main branch of iltero-cli"* ]]

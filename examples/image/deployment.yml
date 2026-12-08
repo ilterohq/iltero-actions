@@ -79,7 +79,7 @@ jobs:
         run: |
           [[ "${IMAGE}" =~ ^([^/@[:space:]]+/)*[^/:@[:space:]]+@sha256:[0-9a-f]{64}$ ]] \
             || { echo "::error::Name the image by its digest, as repository@sha256:<digest>, where the digest is 64 characters from 0-9 and a-f."; exit 1; }
-      - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+      - uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
 
       - uses: ilterohq/iltero-actions/record-image@0000000000000000000000000000000000000000 # v0.3.0
         with:

@@ -27,8 +27,8 @@ words. Pull request titles use the same format.
 
 ### Moving the Iltero CLI pin
 
-The `setup` action installs the Iltero CLI and iltero-schemas at the commits named in `setup/cli-sources.txt`, and
-every other package from `setup/cli-requirements.txt`. To move either commit, run `scripts/lock-cli.py` from the
+The `setup` action installs the Iltero CLI and iltero-schemas at the commits named in `pins/cli-sources.txt`, and
+every other package from `pins/cli-requirements.txt`. To move either commit, run `scripts/lock-cli.py` from the
 repository root. It rewrites both files:
 
 ```bash
@@ -40,7 +40,7 @@ that CLI commit is tested against. Never edit either file by hand.
 
 ### Scheduled checks
 
-Once a week, the Scheduled checks workflow audits `setup/cli-requirements.txt` for known vulnerabilities and compares
+Once a week, the Scheduled checks workflow audits `pins/cli-requirements.txt` for known vulnerabilities and compares
 the pinned Terraform version with HashiCorp's newest release. When a check finds something or cannot finish, it opens
 an issue labelled `scheduled-check`, or updates the open one. Close the issue once the pin is moved.
 
@@ -109,9 +109,11 @@ show as "Unverified".
 
 ### Pinning and immutable tags
 
-- There are no floating major tags. Pin each action to the commit SHA of a release, with its version as a comment:
+- There are no floating major tags. Pin each action to the commit SHA of a release, with its version as a comment.
+  `setup` is the action at the repository root; every other action is in its own folder:
 
   ```yaml
+  uses: ilterohq/iltero-actions@<release-commit-sha>  # v0.3.0
   uses: ilterohq/iltero-actions/<action>@<release-commit-sha>  # v0.3.0
   ```
 
@@ -132,7 +134,7 @@ The workflow publishes nothing until every step passes:
 
 1. It checks that the run is on `main`, that the version has the form `vX.Y.Z`, that no tag for that version exists,
    that `CHANGELOG.md` has a section for it, and that the Iltero CLI and schemas commits pinned in
-   `setup/cli-sources.txt` are on the `main` branch of their repositories.
+   `pins/cli-sources.txt` are on the `main` branch of their repositories.
 2. It runs CI on the commit being released.
 3. It creates the version's tag at that commit, then the GitHub release on that tag, with the version's
    `CHANGELOG.md` section as its notes. A version with a suffix, such as `v0.3.0-rc.1`, is published as a pre-release.
