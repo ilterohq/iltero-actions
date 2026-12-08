@@ -120,3 +120,6 @@ act.secrets
 # Internal-only docs
 docs/adr/
 docs/business_values/
+
+# The private pattern list of the public-surface check. It never enters the repository.
+scripts/public-surface-private-patterns.txt

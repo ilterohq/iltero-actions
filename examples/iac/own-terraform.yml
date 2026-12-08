@@ -41,9 +41,10 @@
 # needs: run iltero init with --expect-post-verify, or remove post_verify
 # from stages.out_of_scope.
 #
-# Plan, apply, state and reading files stay in the runner's temporary
-# directory, never in the checked-out repository. The readings can hold
-# secret values: never upload or keep them. The record keeps no copy and
+# Plan, apply, state and reading files stay in a folder in the runner's
+# temporary directory that only the job's user can read, never in the
+# checked-out repository. The last step deletes the folder. The readings can
+# hold secret values: never upload or keep them. The record keeps no copy and
 # no fingerprint of them.
 #
 # List the folders of the project's own assertions under assertions.paths in
@@ -89,19 +90,23 @@ jobs:
           persist-credentials: false
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
-          terraform_version: 1.16.5 # the version deploy and preview install by default
+          terraform_version: 1.17.3 # the version deploy and preview install by default
           terraform_wrapper: false
       - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: arn:aws:iam::123456789012:role/deploy
           aws-region: eu-west-1
+      # Terraform's plan, apply log, state and readings go in one folder that
+      # only the job's user can read. The last step deletes it.
+      - name: Make a private folder for Terraform's files
+        run: install -d -m 700 "${RUNNER_TEMP}/terraform-work"
       - name: Plan
         working-directory: units/network
         run: |
           terraform init -input=false -lockfile=readonly
-          terraform plan -input=false -out="${RUNNER_TEMP}/network.tfplan"
-          terraform show -json "${RUNNER_TEMP}/network.tfplan" > "${RUNNER_TEMP}/network-plan.json"
+          terraform plan -input=false -out="${RUNNER_TEMP}/terraform-work/network.tfplan"
+          terraform show -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-plan.json"
       # Scanners check the plan for security problems. Neither scan stops the
       # job on a finding: the plan stage checks the reports against Iltero's
       # assertions, and the CLI gives the verdict. Each scanner runs in its own
@@ -110,10 +115,10 @@ jobs:
       - name: Scan the plan with Checkov
         run: |
           docker run --rm --network none \
-            --volume "${RUNNER_TEMP}/network-plan.json:/scan/plan.json:ro" \
+            --volume "${RUNNER_TEMP}/terraform-work/network-plan.json:/scan/plan.json:ro" \
             bridgecrew/checkov:3.3.8@sha256:c64ffb6d6fc8087c896341a2c697770a04a1cf558db04fa7b8129d8ca6bce336 \
             -f /scan/plan.json --framework terraform_plan --output json --soft-fail \
-            > "${RUNNER_TEMP}/network-checkov.json"
+            > "${RUNNER_TEMP}/terraform-work/network-checkov.json"
       # --skip-check-update keeps the checks that come with the Trivy release,
       # so a plan is checked the same way each time. Trivy then logs an ERROR line
       # that ends "Falling back to embedded checks". It is expected: those embedded
@@ -121,21 +126,21 @@ jobs:
       - name: Scan the plan with Trivy
         run: |
           docker run --rm --network none \
-            --volume "${RUNNER_TEMP}/network-plan.json:/scan/plan.json:ro" \
+            --volume "${RUNNER_TEMP}/terraform-work/network-plan.json:/scan/plan.json:ro" \
             aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
             config --include-non-failures --skip-check-update --format json /scan/plan.json \
-            > "${RUNNER_TEMP}/network-trivy.json"
+            > "${RUNNER_TEMP}/terraform-work/network-trivy.json"
       - id: record-plan
         uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
           stage: plan
           environment: production
           unit: network
-          plan: ${{ runner.temp }}/network-plan.json
-          saved-plan: ${{ runner.temp }}/network.tfplan
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
           scanner-reports: |
-            checkov ${{ runner.temp }}/network-checkov.json
-            trivy ${{ runner.temp }}/network-trivy.json
+            checkov ${{ runner.temp }}/terraform-work/network-checkov.json
+            trivy ${{ runner.temp }}/terraform-work/network-trivy.json
       - uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
           stage: pre_deploy
@@ -145,45 +150,45 @@ jobs:
       - id: apply
         name: Apply
         working-directory: units/network
-        run: terraform apply -input=false -json "${RUNNER_TEMP}/network.tfplan" > "${RUNNER_TEMP}/network-apply.ndjson"
+        run: terraform apply -input=false -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-apply.ndjson"
       - id: state
         name: Read the state
         if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
         working-directory: units/network
-        run: terraform show -json > "${RUNNER_TEMP}/network-state.json"
+        run: terraform show -json > "${RUNNER_TEMP}/terraform-work/network-state.json"
       - if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
         uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
           stage: post_deploy
           environment: production
           unit: network
-          plan: ${{ runner.temp }}/network-plan.json
-          saved-plan: ${{ runner.temp }}/network.tfplan
-          apply-log: ${{ runner.temp }}/network-apply.ndjson
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+          apply-log: ${{ runner.temp }}/terraform-work/network-apply.ndjson
           # Pass the state when the step that reads it succeeded. When it
           # failed, set state-unreadable instead: the CLI then records the
           # apply from the apply log alone, and the step fails.
-          state: ${{ steps.state.outcome == 'success' && format('{0}/network-state.json', runner.temp) || '' }}
+          state: ${{ steps.state.outcome == 'success' && format('{0}/terraform-work/network-state.json', runner.temp) || '' }}
           state-unreadable: ${{ steps.state.outcome == 'failure' }}
 
       - name: Read the deployed resources back
         working-directory: units/network
         run: |
-          terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/network-first.tfplan"
-          terraform show -json "${RUNNER_TEMP}/network-first.tfplan" > "${RUNNER_TEMP}/network-first.json"
+          terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-first.tfplan"
+          terraform show -json "${RUNNER_TEMP}/terraform-work/network-first.tfplan" > "${RUNNER_TEMP}/terraform-work/network-first.json"
           sleep 60
-          terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/network-second.tfplan"
-          terraform show -json "${RUNNER_TEMP}/network-second.tfplan" > "${RUNNER_TEMP}/network-second.json"
+          terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-second.tfplan"
+          terraform show -json "${RUNNER_TEMP}/terraform-work/network-second.tfplan" > "${RUNNER_TEMP}/terraform-work/network-second.json"
       - uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
         with:
           stage: post_verify
           environment: production
           unit: network
           refresh-only-plans: |
-            ${{ runner.temp }}/network-first.json
-            ${{ runner.temp }}/network-second.json
+            ${{ runner.temp }}/terraform-work/network-first.json
+            ${{ runner.temp }}/terraform-work/network-second.json
           # The same state file that post_deploy took.
-          state: ${{ runner.temp }}/network-state.json
+          state: ${{ runner.temp }}/terraform-work/network-state.json
       # Runs when the plan stage wrote the records directory, also when a later step failed.
       - if: ${{ !cancelled() && steps.record-plan.outputs.records-directory != '' }}
         uses: ilterohq/iltero-actions/verify@0000000000000000000000000000000000000000 # v0.3.0
@@ -191,3 +196,8 @@ jobs:
           environment: production
           unit: network
           records-directory: ${{ steps.record-plan.outputs.records-directory }}
+      # This step runs even when an earlier step fails or the job is
+      # cancelled, so Terraform's files do not stay on the runner.
+      - name: Delete Terraform's files
+        if: ${{ always() }}
+        run: rm -rf -- "${RUNNER_TEMP}/terraform-work"

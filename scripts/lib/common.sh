@@ -1,7 +1,11 @@
 #!/bin/bash
 #
 # Helpers shared by every action. Source this file; it defines functions and
-# constants, and turns off one Bash option.
+# constants, turns off one Bash option and sets the file mode mask.
+
+# The files and folders the actions' scripts create can be read only by the
+# job's own user. Plans, state and readings can hold secret values.
+umask 077
 
 # Bash 5.2 and later read "&" in a replacement as the matched text. Every
 # replacement here means a literal "&". Older Bash has no such option.

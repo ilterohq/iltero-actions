@@ -1,2 +1,2 @@
-iltero-schemas bc92cc04176035cae589e9b8dd6d9f812607b9d8
-iltero-cli cd3570030b08845cda8ce62b1735b7d413506496
+iltero-schemas 28587ebc612323067c20f84b7a719a1ab49d2a28
+iltero-cli 32c7ec5ed4a25a627d1b569ddb2b6b4b8d17fbff

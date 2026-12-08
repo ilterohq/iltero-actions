@@ -262,8 +262,8 @@ record_iac_events() {
 @test "the tracked own-Terraform example plans again into its own file between the plan and pre_deploy stages, gives that plan to pre_deploy, and applies only the saved plan" {
   local example="${REPO_ROOT}/examples/iac/tracked-own-terraform.yml" plan_stage replan pre_deploy apply
   run step_named "${example}" "Plan again"
-  [[ "${output}" == *'scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/network-replan.tfplan"'* ]]
-  [[ "${output}" == *'scrubbed terraform show -json "${RUNNER_TEMP}/network-replan.tfplan" > "${RUNNER_TEMP}/network-replan.json"'* ]]
+  [[ "${output}" == *'scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/terraform-work/network-replan.tfplan"'* ]]
+  [[ "${output}" == *'scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network-replan.tfplan" > "${RUNNER_TEMP}/terraform-work/network-replan.json"'* ]]
   plan_stage="$(grep -n '^          stage: plan$' "${example}" | cut -d: -f1)"
   replan="$(grep -n 'name: Plan again' "${example}" | cut -d: -f1)"
   pre_deploy="$(grep -n '^          stage: pre_deploy$' "${example}" | cut -d: -f1)"
@@ -272,9 +272,9 @@ record_iac_events() {
   [ "${replan}" -lt "${pre_deploy}" ]
   [ "${pre_deploy}" -lt "${apply}" ]
   [ "$(grep -c '^          replan: ' "${example}")" -eq 1 ]
-  sed -n "${pre_deploy},${apply}p" "${example}" | grep -qxF '          replan: ${{ runner.temp }}/network-replan.json'
+  sed -n "${pre_deploy},${apply}p" "${example}" | grep -qxF '          replan: ${{ runner.temp }}/terraform-work/network-replan.json'
   [ "$(grep -cE '^ +scrubbed terraform apply ' "${example}")" -eq 1 ]
-  grep -qF 'scrubbed terraform apply -input=false -json "${RUNNER_TEMP}/network.tfplan"' "${example}"
+  grep -qF 'scrubbed terraform apply -input=false -json "${RUNNER_TEMP}/terraform-work/network.tfplan"' "${example}"
 }
 
 @test "the own-Terraform example with no account records plan, pre_deploy, post_deploy and post_verify, in that order" {
@@ -315,7 +315,7 @@ header_text() {
 @test "no example uploads or keeps the readings of the deployed resources" {
   local file
   for file in $(examples); do
-    ! grep -nE 'readings-directory|network-(first|second)\.json' "${file}" | grep -vE 'terraform show -json|^[0-9]+:            \$\{\{ runner\.temp \}\}/network-(first|second)\.json$' || false
+    ! grep -nE 'readings-directory|network-(first|second)\.json' "${file}" | grep -vE 'terraform show -json|^[0-9]+:            \$\{\{ runner\.temp \}\}/terraform-work/network-(first|second)\.json$' || false
     # The image build examples deploy nothing, and upload only their build and scan files.
     [[ "${file#"${REPO_ROOT}"/examples/}" == image/*build.yml ]] || ! grep -nE 's3 (cp|sync)|s3api|upload-artifact' "${file}" || false
   done
@@ -374,7 +374,7 @@ deployment_examples() {
 @test "each own-Terraform example records the apply also when the state could not be read" {
   local example
   for example in $(own_terraform_examples); do
-    grep -qF "state: \${{ steps.state.outcome == 'success' && format('{0}/network-state.json', runner.temp) || '' }}" "${example}"
+    grep -qF "state: \${{ steps.state.outcome == 'success' && format('{0}/terraform-work/network-state.json', runner.temp) || '' }}" "${example}"
     grep -qxF "          state-unreadable: \${{ steps.state.outcome == 'failure' }}" "${example}"
     grep -qx "      - id: state" "${example}"
   done
@@ -402,6 +402,33 @@ deployment_examples() {
     ! grep -E '^          (plan|saved-plan|replan|apply-log|state): ' "${example}" | grep -v 'runner.temp' || false
     grep -q '^          refresh-only-plans: |$' "${example}"
     ! grep -A2 '^          refresh-only-plans: |$' "${example}" | tail -n +2 | grep -v 'runner.temp' || false
+  done
+}
+
+@test "each own-Terraform example keeps Terraform's files in a folder only the job's user can read" {
+  local example
+  for example in $(own_terraform_examples); do
+    # Every path in the runner's temporary directory, in any form a step
+    # writes it or passes it to an action, is inside the folder.
+    ! grep -vE '^ *#' "${example}" | grep -oE '(RUNNER_TEMP\}|runner\.temp \}\}|\{0\})/[^"/ :]+' \
+      | grep -vE '/terraform-work$' || false
+    # The folder is made private before the first step that writes to it.
+    local make plan
+    make="$(grep -nx '        run: install -d -m 700 "${RUNNER_TEMP}/terraform-work"' "${example}" | cut -d: -f1)"
+    plan="$(grep -nx '      - name: Plan' "${example}" | cut -d: -f1)"
+    [ -n "${make}" ] && [ -n "${plan}" ] && [ "${make}" -lt "${plan}" ]
+  done
+}
+
+@test "each own-Terraform example deletes Terraform's files in its last deploy step, whatever happened before" {
+  local example step
+  for example in $(own_terraform_examples); do
+    # The deploy job's steps end at the next job, or at the end of the file.
+    step="$(awk '/^  deploy:$/ { inside = 1 } inside && /^  [a-z-]+:$/ && !/^  deploy:$/ { exit } inside' "${example}" \
+      | awk '/^      - / { step = "" } { step = step $0 "\n" } END { printf "%s", step }')"
+    [[ "${step}" == *'      - name: Delete Terraform'"'"'s files'* ]]
+    [[ "${step}" == *'        if: ${{ always() }}'* ]]
+    [[ "${step}" == *'        run: rm -rf -- "${RUNNER_TEMP}/terraform-work"'* ]]
   done
 }
 
@@ -822,9 +849,9 @@ first_scrubbed_definition() {
   for example in $(own_terraform_examples); do
     post_deploy="$(awk '/stage: post_deploy/ { inside = 1 } inside && /^          state: / { print; exit }' "${example}")"
     post_verify="$(awk '/stage: post_verify/ { inside = 1 } inside && /^          state: / { print; exit }' "${example}")"
-    [[ "${post_deploy}" == *"{0}/network-state.json"* ]]
-    [ "${post_verify}" = '          state: ${{ runner.temp }}/network-state.json' ]
-    grep -qF 'terraform show -json > "${RUNNER_TEMP}/network-state.json"' "${example}"
+    [[ "${post_deploy}" == *"{0}/terraform-work/network-state.json"* ]]
+    [ "${post_verify}" = '          state: ${{ runner.temp }}/terraform-work/network-state.json' ]
+    grep -qF 'terraform show -json > "${RUNNER_TEMP}/terraform-work/network-state.json"' "${example}"
   done
 }
 
@@ -838,14 +865,14 @@ step_named() {
   run step_named "${example}" "Scan the plan with Checkov"
   [[ "${output}" =~ bridgecrew/checkov:[0-9.]+@sha256:[0-9a-f]{64}\ \\ ]]
   [[ "${output}" == *'-f /scan/plan.json --framework terraform_plan --output json --soft-fail \'* ]]
-  [[ "${output}" == *'> "${RUNNER_TEMP}/network-checkov.json"'* ]]
+  [[ "${output}" == *'> "${RUNNER_TEMP}/terraform-work/network-checkov.json"'* ]]
   run step_named "${example}" "Scan the plan with Trivy"
   [[ "${output}" =~ aquasec/trivy:[0-9.]+@sha256:[0-9a-f]{64}\ \\ ]]
   [[ "${output}" == *'config --include-non-failures --skip-check-update --format json /scan/plan.json \'* ]]
-  [[ "${output}" == *'> "${RUNNER_TEMP}/network-trivy.json"'* ]]
+  [[ "${output}" == *'> "${RUNNER_TEMP}/terraform-work/network-trivy.json"'* ]]
   ! grep -qE -- '--quiet|--exit-code' "${example}" || false
   ! grep -q 'aquasecurity/setup-trivy' "${example}" || false
-  plan="$(grep -n 'terraform show -json "${RUNNER_TEMP}/network.tfplan"' "${example}" | cut -d: -f1)"
+  plan="$(grep -n 'terraform show -json "${RUNNER_TEMP}/terraform-work/network.tfplan"' "${example}" | cut -d: -f1)"
   checkov="$(grep -n 'name: Scan the plan with Checkov' "${example}" | cut -d: -f1)"
   trivy="$(grep -n 'name: Scan the plan with Trivy' "${example}" | cut -d: -f1)"
   record="$(grep -n '^          stage: plan$' "${example}" | cut -d: -f1)"
@@ -860,14 +887,14 @@ step_named() {
     [ "${scanner}" = Checkov ] && image='bridgecrew/checkov:' || image='aquasec/trivy:'
     run step_named "${example}" "Scan the plan with ${scanner}"
     run awk -v image="${image}" 'index($0, image) { exit } /^          / && !/^          run: \|$/' <<< "${output}"
-    [ "${output}" = '          docker run --rm --network none \'$'\n''            --volume "${RUNNER_TEMP}/network-plan.json:/scan/plan.json:ro" \' ]
+    [ "${output}" = '          docker run --rm --network none \'$'\n''            --volume "${RUNNER_TEMP}/terraform-work/network-plan.json:/scan/plan.json:ro" \' ]
   done
 }
 
 @test "the own-Terraform example with no account gives the plan stage both scan reports, and no other stage any" {
   local example="${REPO_ROOT}/examples/iac/own-terraform.yml"
   run awk '/^          stage: plan$/ { inside = 1; next } inside && /^      - / { exit } inside' "${example}"
-  [[ "${output}" == *'          scanner-reports: |'$'\n''            checkov ${{ runner.temp }}/network-checkov.json'$'\n''            trivy ${{ runner.temp }}/network-trivy.json'* ]]
+  [[ "${output}" == *'          scanner-reports: |'$'\n''            checkov ${{ runner.temp }}/terraform-work/network-checkov.json'$'\n''            trivy ${{ runner.temp }}/terraform-work/network-trivy.json'* ]]
   [ "$(grep -c 'scanner-reports:' "${example}")" -eq 1 ]
 }
 

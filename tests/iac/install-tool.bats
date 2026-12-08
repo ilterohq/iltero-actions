@@ -36,7 +36,7 @@ terraform_release() {
   terraform_release
   run "${INSTALL}" terraform "1.16"
   [ "${status}" -eq 1 ]
-  run "${INSTALL}" terraform "1.16.5; rm -rf /"
+  run "${INSTALL}" terraform "1.17.3; rm -rf /"
   [ "${status}" -eq 1 ]
 }
 
@@ -146,7 +146,7 @@ terraform_release() {
 @test "the install takes a tool and a version" {
   run "${INSTALL}"
   [ "${status}" -eq 1 ]
-  run "${INSTALL}" terraform 1.16.5 extra
+  run "${INSTALL}" terraform 1.17.3 extra
   [ "${status}" -eq 1 ]
 }
 

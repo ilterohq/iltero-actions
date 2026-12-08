@@ -17,8 +17,9 @@
 # upload, and no pre-deploy stage. On a pull request event, plan runs as a
 # local preview, linked or not. In a linked project, the plan stage runs
 # iltero scanners install after the state check and before its check, which
-# puts the scanners the CLI pins in the scanner folder, inside the tools
-# folder. The stage runs them when the run's settings require them.
+# puts the pinned scanners that the CLI runs at the plan stage in the scanner
+# folder, inside the tools folder. The stage runs them when the run's settings
+# require them.
 #
 # The CLI keeps each unit's record in RECORDS_DIRECTORY. Pre-deploy reads the
 # plan stage's record from it. When pre_deploy runs in a different job from
@@ -131,7 +132,7 @@ record_event() {
         STATE_CHECK_FAILED=true
         return "${status}"
       fi
-      [[ "${linked}" == false ]] || install_scanners "${work}/scanners-install.txt"
+      [[ "${linked}" == false ]] || install_scanners "${work}/scanners-install.txt" iac plan
       check_stage "${work}" plan --plan="${PLAN}" --saved-plan="${SAVED_PLAN}" \
         ${SCANNER_REPORT_OPTIONS[@]+"${SCANNER_REPORT_OPTIONS[@]}"} "${run_args[@]}"
       ;;

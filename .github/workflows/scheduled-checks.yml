@@ -1,0 +1,140 @@
+# =============================================================================
+# Iltero Actions - Scheduled checks
+# =============================================================================
+# Once a week, checks what the actions install on users' runners:
+#   - The Iltero CLI's dependencies (setup/cli-requirements.txt), against the
+#     public database of known vulnerabilities, with pip-audit.
+#   - The pinned Terraform version, against HashiCorp's newest release.
+# When a check finds something, or cannot run to the end, the workflow opens
+# one issue, or updates the open one. A maintainer closes it after the fix.
+# The issue carries the label `scheduled-check`, which a maintainer creates
+# once by hand.
+# =============================================================================
+
+name: Scheduled checks
+
+on:
+  schedule:
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+
+# Least privilege: each job grants only what it needs.
+permissions: {}
+
+concurrency:
+  group: scheduled-checks
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check
+    # Forks do not run the checks.
+    if: github.repository == 'ilterohq/iltero-actions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # read the repository
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # The same Python as the setup action: pip-audit checks the packages for the Python it runs on.
+          python-version: '3.12'
+
+      - name: Install pip-audit
+        run: 'pip install --require-hashes --only-binary :all: -r .github/requirements/pip-audit.txt'
+
+      # A finding or an audit error does not stop the job: the issue reports it.
+      - name: Audit the Iltero CLI's dependencies
+        id: audit
+        continue-on-error: true
+        run: pip-audit --strict --require-hashes --disable-pip -r setup/cli-requirements.txt
+
+      - name: Compare the Terraform pin with the newest release
+        id: releases
+        run: |
+          rc=0
+          python3 -I scripts/check-pinned-releases.py --report "${RUNNER_TEMP}/releases.md" || rc=$?
+          # 0: the pin is current. 3: a newer or an older release; the report says which.
+          case "${rc}" in
+            0 | 3) echo "code=${rc}" >> "${GITHUB_OUTPUT}" ;;
+            *) exit "${rc}" ;;
+          esac
+
+      - name: Write the issue text
+        id: report
+        env:
+          AUDIT_OUTCOME: ${{ steps.audit.outcome }}
+          RELEASES_CODE: ${{ steps.releases.outputs.code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ "${AUDIT_OUTCOME}" == success && "${RELEASES_CODE}" == 0 ]]; then
+            exit 0
+          fi
+          body="$(cat "${RUNNER_TEMP}/releases.md")"
+          if [[ "${AUDIT_OUTCOME}" != success ]]; then
+            body+=$'\n\n'"The dependency audit of setup/cli-requirements.txt did not pass (a finding or an audit error)."
+          fi
+          body+=$'\n\n'"See the run: ${RUN_URL}"
+          delimiter="report-$(openssl rand -hex 16)"
+          if grep -qxF "${delimiter}" <<< "${body}"; then
+            echo "::error::The issue text holds the output delimiter."
+            exit 1
+          fi
+          {
+            echo "report<<${delimiter}"
+            echo "${body}"
+            echo "${delimiter}"
+          } >> "${GITHUB_OUTPUT}"
+
+  issue:
+    name: Open or update the issue
+    needs: [check]
+    # Only the default branch writes the issue. A scheduled run always runs on
+    # it, and its event may not name the repository.
+    if: >-
+      always() &&
+      (needs.check.result == 'failure' || needs.check.outputs.report != '') &&
+      (github.event_name == 'schedule' ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # open or update the scheduled-check issue
+
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          REPORT: ${{ needs.check.outputs.report }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: "Scheduled check: Terraform pin and the Iltero CLI's dependencies"
+        run: |
+          if [[ "${CHECK_RESULT}" == failure ]]; then
+            body="The scheduled check could not run to the end. See the run: ${RUN_URL}"
+          else
+            body="${REPORT}"
+          fi
+          # Only an open issue with the label, opened by this workflow and with
+          # the exact title, is updated.
+          number="$(gh issue list --state open --label scheduled-check --author app/github-actions \
+            --json number,title --jq '[.[] | select(.title == env.TITLE) | .number] | first // empty')"
+          if [[ -n "${number}" ]]; then
+            gh issue edit "${number}" --body-file - <<< "${body}"
+          else
+            gh issue create --title "${TITLE}" --label scheduled-check --body-file - <<< "${body}"
+          fi

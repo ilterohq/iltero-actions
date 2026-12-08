@@ -67,7 +67,7 @@ body:
     attributes:
       label: IaC Tool Version
       description: The `tool-version` output of `deploy` or `preview`, or the output of `terraform version`.
-      placeholder: "1.16.5"
+      placeholder: "1.17.3"
     validations:
       required: false
 

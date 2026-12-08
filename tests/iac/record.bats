@@ -886,7 +886,7 @@ stage_call() {
   export ILTERO_CACHE_DIR="${BATS_TEST_TMPDIR}/elsewhere"
   run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
-  [ "$(grep -n '^iltero scanners install$' "${STUB_LOG}" | cut -d: -f1)" -lt "$(grep -n '^iltero iac check --stage=plan ' "${STUB_LOG}" | cut -d: -f1)" ]
+  [ "$(grep -n '^iltero scanners install --change-type iac --stage plan$' "${STUB_LOG}" | cut -d: -f1)" -lt "$(grep -n '^iltero iac check --stage=plan ' "${STUB_LOG}" | cut -d: -f1)" ]
   # The action names the folder itself, whatever the job set.
   grep -qx "scanners install ILTERO_CACHE_DIR=${TOOLS}/scanners" "${STUB_LOG}"
   [[ "${output}" == *"::group::Install the scanners"* ]]

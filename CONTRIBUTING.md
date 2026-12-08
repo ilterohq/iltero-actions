@@ -11,8 +11,7 @@ This project follows a Code of Conduct. Everyone who takes part is expected to u
 2. Make the change, with tests for every rule it adds.
 3. Run the checks that continuous integration (CI) runs, as listed under "Contribute" in
    [docs/README.md](docs/README.md#contribute).
-4. Add an entry under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) for every change a user sees.
-5. Open a pull request against `main`.
+4. Open a pull request against `main`.
 
 ### Commit messages
 
@@ -38,6 +37,12 @@ scripts/lock-cli.py CLI_CHECKOUT SCHEMAS_COMMIT
 
 `CLI_CHECKOUT` is a checkout of iltero-cli at the commit to pin, and `SCHEMAS_COMMIT` is the iltero-schemas commit
 that CLI commit is tested against. Never edit either file by hand.
+
+### Scheduled checks
+
+Once a week, the Scheduled checks workflow audits `setup/cli-requirements.txt` for known vulnerabilities and compares
+the pinned Terraform version with HashiCorp's newest release. When a check finds something or cannot finish, it opens
+an issue labelled `scheduled-check`, or updates the open one. Close the issue once the pin is moved.
 
 ## Developer Certificate of Origin
 

@@ -111,7 +111,7 @@ chmod +x "$4/bin/python" "$4/bin/iltero"'
 @test "an unknown command is refused" {
   run "${SETUP}" install
   [ "${status}" -eq 1 ]
-  run "${SETUP}" terraform 1.16.5
+  run "${SETUP}" terraform 1.17.3
   [ "${status}" -eq 1 ]
 }
 

@@ -80,7 +80,7 @@ cmd_environment() {
   # From here, a failure replaces the comment, so it never says the preview is
   # still running.
   RESULT_COMMENT_WRITTEN=false
-  trap replace_comment_on_failure EXIT
+  trap finish_step EXIT
   # A branch that deploys to several environments matches several rules, and
   # the CLI does not choose one, so the workflow names it.
   if [[ -n "${ENVIRONMENT:-}" ]]; then
@@ -116,9 +116,11 @@ write_comment() {
   local dir="$1"
   local text="$2"
   local url
-  url="$(run_url)"
+  # Each step is checked here, because the exit handler calls this where
+  # errexit does not apply.
+  url="$(run_url)" || exit 1
   [[ "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "HEAD_SHA is not the pull request's head commit."
-  mkdir -p "${dir}"
+  mkdir -p "${dir}" || exit 1
   printf '%s\n\nCommit %s. [See the job summary](%s)\n' "${text}" "${HEAD_SHA}" "${url}" > "${dir}/comment.md"
 }
 
@@ -145,12 +147,17 @@ write_result_comment() {
   write_comment "${dir}" "${text}"
 }
 
-# Replaces the comment when a step stops before the run writes its result, so
-# the comment never says the preview is still running.
-replace_comment_on_failure() {
+# Runs when a step ends. Removes the units' work files, which hold the raw
+# plans. Replaces the comment when the step stops before the run writes its
+# result, so the comment never says the preview is still running.
+finish_step() {
   local status=$?
   trap - EXIT
-  [[ "${status}" -eq 0 || "${RESULT_COMMENT_WRITTEN}" == true ]] || write_status_comment "$(comment_dir)" "${COMMENT_STOPPED}"
+  rm -rf -- "${PREVIEW_WORK_ROOT}/units" || status=1
+  # The step has failed already, so a failure to write the comment does not
+  # change its result.
+  [[ "${status}" -eq 0 || "${RESULT_COMMENT_WRITTEN}" == true ]] \
+    || (write_status_comment "$(comment_dir)" "${COMMENT_STOPPED}") || true
   exit "${status}"
 }
 
@@ -158,7 +165,7 @@ cmd_run() {
   local environment="$1"
   local work_root out summary
   RESULT_COMMENT_WRITTEN=false
-  trap replace_comment_on_failure EXIT
+  trap finish_step EXIT
   require_environment_name "${environment}"
   work_root="${PREVIEW_WORK_ROOT}"
   out="${work_root}/out"

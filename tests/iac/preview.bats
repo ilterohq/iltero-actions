@@ -60,6 +60,9 @@ case "\$1" in
     ;;
   plan)
     env | sort > "${BATS_TEST_TMPDIR}/terraform-env-plan-\${unit}"
+    # The step removes its work files when it ends, so a copy of each
+    # variable file shows what the plan got.
+    for arg in "\$@"; do [[ "\${arg}" != -var-file=* ]] || cp "\${arg#-var-file=}" "${BATS_TEST_TMPDIR}/given-\${unit}-\${arg##*/}"; done
     [[ ! -e "${BATS_TEST_TMPDIR}/plan-fails-\${unit}" ]] || { echo "Error: no credentials"; exit 1; }
     ;;
   show)
@@ -92,6 +95,8 @@ if [[ "$1 $2" == "config show" ]]; then
 fi
 if [[ "$1 $2" == "iac check" ]]; then
   echo "${CHECK_OUTPUT}"
+  # STOP_PID_FILE holds the ID of a process to stop with TERM, as the guard stops a step.
+  [[ -z "${STOP_PID_FILE:-}" ]] || { kill -TERM "$(cat "${STOP_PID_FILE}")"; sleep 5; }
   exit "${CHECK_EXIT}"
 fi
 if [[ "$1 $2" == "environment detect" ]]; then
@@ -521,7 +526,7 @@ HCL
   [ "${status}" -eq 0 ]
   local switch="${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/units/compute/without-upstream.tfvars"
   grep -q "terraform compute plan .*-var-file=${switch}" "${STUB_LOG}"
-  [ "$(cat "${switch}")" = "enable_remote_state_dependencies = false" ]
+  [ "$(cat "${BATS_TEST_TMPDIR}/given-compute-without-upstream.tfvars")" = "enable_remote_state_dependencies = false" ]
   grep -q "| compute | passed (planned without the state of the units it reads, so the result can differ after the merge) |" "${GITHUB_STEP_SUMMARY}"
 }
 
@@ -581,6 +586,37 @@ HCL
 }
 
 # --- checking ----------------------------------------------------------------
+
+@test "the units' work files are removed when the step ends, and the records and comment stay" {
+  aws_unit units/network
+  run "${PREVIEW}" run production
+  [ "${status}" -eq 0 ]
+  local work_root="${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}"
+  grep -q "terraform network plan" "${STUB_LOG}"
+  [ ! -e "${work_root}/units" ]
+  [ -d "${work_root}/out" ]
+  [ -f "${work_root}/comment/comment.md" ]
+}
+
+@test "the units' work files are removed also when the step is stopped" {
+  aws_unit units/network
+  # exec keeps the shell's process ID, so the stand-in for the CLI can stop
+  # the preview as the guard does, with TERM.
+  export STOP_PID_FILE="${BATS_TEST_TMPDIR}/preview-pid"
+  run bash -c 'echo "$$" > "${STOP_PID_FILE}"; exec "$1" run production' _ "${PREVIEW}"
+  [ "${status}" -eq 143 ]
+  grep -q "terraform network plan" "${STUB_LOG}"
+  [ ! -e "${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/units" ]
+  grep -q "The preview stopped before it checked every unit." "${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/comment/comment.md"
+}
+
+@test "the units' work files are removed also when a unit cannot be planned" {
+  aws_unit units/network
+  touch "${BATS_TEST_TMPDIR}/plan-fails-network"
+  run "${PREVIEW}" run production
+  [ "${status}" -eq 1 ]
+  [ ! -e "${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/units" ]
+}
 
 @test "each plan is checked locally by the CLI with the pinned evaluator, never on the server" {
   aws_unit units/network
