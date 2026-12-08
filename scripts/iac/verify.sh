@@ -143,14 +143,18 @@ cmd_run() {
     built="built"
     [[ "${build}" -eq 0 ]] || built="build failed"
     echo "| ${name} | ${built} | ${verify} |" >> "${summary}"
-    local step
-    for step in build verify; do
-      [[ -f "${work}/${step}.txt" ]] || continue
-      append_details_block "${details}" "${name}: ${step}" "${work}/${step}.txt"
-    done
-    if [[ "${report}" == true && "${verify_ran}" == true ]]; then
-      write_report "${name}" "${bundles[0]}" "${reports}" "${details}" "${work}/report.txt" \
-        ${statement_args[@]+"${statement_args[@]}"} || [[ "${first_status}" -ne 0 ]] || first_status=1
+    if [[ "${verify_ran}" == true ]]; then
+      append_record_summary "${details}" "${name}" "${bundles[0]}" "${work}" ${statement_args[@]+"${statement_args[@]}"}
+      # A record that does not verify has a summary that says why. Any other
+      # failure of the verify is said only in its output.
+      [[ "${status}" -eq 0 || "${status}" -eq "${RECORD_DOES_NOT_VERIFY_STATUS}" ]] \
+        || append_details_block "${details}" "${name}: verify" "${work}/verify.txt"
+      [[ "${report}" != true ]] \
+        || write_report "${name}" "${bundles[0]}" "${reports}" "${work}/report.txt" \
+          ${statement_args[@]+"${statement_args[@]}"} || [[ "${first_status}" -ne 0 ]] || first_status=1
+    else
+      # With no bundle to summarize, the CLI's own output says why.
+      append_details_block "${details}" "${name}: build" "${work}/build.txt"
     fi
   done < "${units}"
 

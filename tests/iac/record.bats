@@ -83,6 +83,10 @@ case "$1 $2" in
     exit 0
     ;;
   "record report")
+    if [[ "$4" == --summary ]]; then
+      echo "### Summary of <${3##*/units/}>"
+      exit 0
+    fi
     [[ ! -e "${MARKS}/no-report" ]] || exit 5
     format="${4#--format=}" dir="${5#--out=}"
     [[ "${format}" == markdown ]] && extension=md || extension="${format}"
@@ -323,8 +327,7 @@ stage_call() {
   stage_call pre_deploy
   grep -q "^iltero record in-scope ${RECORDS}/units/network --stage=pre_deploy$" "${STUB_LOG}"
   grep -q "Result: not required." "${GITHUB_STEP_SUMMARY}"
-  # The details show the check before the question, in the order they ran.
-  [ "$(grep -o "<summary>network: [a-z -]*" "${GITHUB_STEP_SUMMARY}" | head -2)" == $'<summary>network: pre-deploy\n<summary>network: is the pre-deploy stage required' ]
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a linked pre_deploy that the record requires reads passed in the summary" {
@@ -455,7 +458,7 @@ stage_call() {
   grep -q "^iltero record in-scope ${RECORDS}/units/network --stage=pre_deploy$" "${STUB_LOG}"
   grep -qx "The pre_deploy stage is out of scope." "${RUNNER_TEMP}/iltero-record-iac/production/${STACK_FOLDER}/units/network/pre_deploy/in-scope-pre_deploy.txt"
   commands_paused_around "::error::injected by the record"
-  grep -q "<summary>network: is the pre-deploy stage required?</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "any other answer than in or out of scope fails a local pre_deploy with the CLI's code" {
@@ -728,17 +731,27 @@ stage_call() {
 
 # --- summary and report ------------------------------------------------------
 
-@test "the summary names the unit and stage, and shows the CLI's output escaped" {
+@test "the summary names the unit and stage, then shows the record's summary as the CLI wrote it, in place of the CLI's output" {
   run "${RECORD}" run plan
   grep -q "^## Iltero record: network, plan$" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "iltero record report ${RECORDS}/units/network --summary" "${STUB_LOG}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a unit with no record shows the CLI's output, named in words and with HTML escaped" {
+  echo 4 > "${MARKS}/exit-state"
+  run "${RECORD}" run plan
   grep -q "<summary>network: state check</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -q "plan &lt;checked&gt; for network" "${GITHUB_STEP_SUMMARY}"
+  grep -q "state &lt;checked&gt;" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report" "${STUB_LOG}" || false
 }
 
 @test "the summary shows a unit name as written" {
   UNIT="app-db" run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
-  grep -q "<summary>app-db: plan</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qxF "## Iltero record: app\\-db, plan" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <app-db>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a line of the CLI's output cannot act as a workflow command" {
@@ -746,13 +759,14 @@ stage_call() {
   commands_paused_around "::warning::plan <checked> for network"
 }
 
-@test "the unit's record gets a report, in the artifact and the summary" {
+@test "the unit's record gets a report in the artifact, and not in the summary" {
   run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   local reports="${RUNNER_TEMP}/iltero-record-iac/production/${STACK_FOLDER}/reports"
   grep -qx "report-directory=${reports}" "${GITHUB_OUTPUT}"
   [ -f "${reports}/network/record-report.html" ]
-  grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}"
+  [ -f "${reports}/network/record-report.md" ]
+  ! grep -q "report <markdown>" "${GITHUB_STEP_SUMMARY}" || false
 }
 
 @test "a report the CLI does not write fails the step" {
@@ -779,7 +793,7 @@ stage_call() {
 @test "with write-report false, no report is written" {
   WRITE_REPORT=false run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
-  ! grep -q "record report" "${STUB_LOG}" || false
+  ! grep -q "record report .*--format=" "${STUB_LOG}" || false
   ! grep -q "^report-directory=" "${GITHUB_OUTPUT}" || false
 }
 

@@ -458,18 +458,24 @@ cmd_run() {
   local verify_status=0
   post_verify_units "${work_root}" "${out}" "${environment}" || verify_status=$?
 
+  echo "::group::Record summaries and reports"
   for i in "${!UNIT_NAMES[@]}"; do
     name="${UNIT_NAMES[i]}"
     work="${work_root}/units/${name}"
     echo "${rows[i]} ${POST_VERIFY_RESULTS[i]} |" >> "${summary}"
-    for stage in state-check plan in-scope-pre_deploy pre_deploy post_deploy in-scope-post_verify post_verify; do
-      [[ -f "${work}/${stage}.txt" ]] || continue
-      append_details_block "${details}" "${name}: $(details_title "${stage}")" "${work}/${stage}.txt"
-    done
-    if [[ "${report}" == true && -f "${out}/units/${name}/car.json" ]]; then
-      write_report "${name}" "${out}/units/${name}" "${reports}" "${details}" "${work}/report.txt" || report_missing=1
+    if [[ -f "${out}/units/${name}/car.json" ]]; then
+      append_record_summary "${details}" "${name}" "${out}/units/${name}" "${work}"
+      [[ "${report}" != true ]] \
+        || write_report "${name}" "${out}/units/${name}" "${reports}" "${work}/report.txt" || report_missing=1
+    else
+      # With no record, the CLI's own output says why.
+      for stage in state-check plan in-scope-pre_deploy pre_deploy post_deploy in-scope-post_verify post_verify; do
+        [[ -f "${work}/${stage}.txt" ]] || continue
+        append_details_block "${details}" "${name}: $(details_title "${stage}")" "${work}/${stage}.txt"
+      done
     fi
   done
+  echo "::endgroup::"
   # The summary lists every unit of the stack: those after a failed unit were
   # not deployed.
   local reached=" ${UNIT_NAMES[*]} "

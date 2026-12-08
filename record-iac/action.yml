@@ -122,8 +122,8 @@ inputs:
   write-report:
     description: >-
       true or false. When true, the CLI writes a report of the unit's record for a person to read, as an HTML
-      page and as Markdown. The action uploads both as the artifact <artifact-name>-report and adds the Markdown
-      to the job summary. When the CLI does not write both files, the step fails at its end.
+      page and as Markdown. The action uploads both as the artifact <artifact-name>-report. When the CLI does not
+      write both files, the step fails at its end.
     required: false
     default: "true"
   store-records:

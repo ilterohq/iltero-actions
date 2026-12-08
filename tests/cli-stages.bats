@@ -13,3 +13,107 @@ load test_helper
   [[ "${output}" != *"command not found"* ]]
   [ ! -e "${BATS_TEST_TMPDIR}/answer.txt" ]
 }
+
+# --- the record's summary ----------------------------------------------------
+
+# A stand-in for the CLI's `record report --summary`. SUMMARY_TEXT is what it
+# prints on stdout, SUMMARY_EXIT its exit code. It records its arguments.
+summary_cli() {
+  make_runner
+  local tools="${RUNNER_TEMP}/iltero-tools"
+  mkdir -p "${tools}/venv/bin"
+  cat > "${tools}/venv/bin/iltero" << 'STUB'
+#!/bin/bash
+echo "iltero $*" >> "${STUB_LOG}"
+echo "::error::injected by the record" >&2
+printf '%s' "${SUMMARY_TEXT}"
+exit "${SUMMARY_EXIT:-0}"
+STUB
+  chmod +x "${tools}/venv/bin/iltero"
+  DETAILS="${BATS_TEST_TMPDIR}/details.md"
+  WORK="${BATS_TEST_TMPDIR}/work"
+  mkdir -p "${WORK}"
+  echo "# Earlier unit" > "${DETAILS}"
+}
+
+# Runs append_record_summary for unit "net/work" with ARGS for the CLI.
+append_summary() {
+  run bash -c 'source "$1/scripts/lib/common.sh"; source "$1/scripts/lib/cli-stages.sh"; shift; append_record_summary "$@"' \
+    _ "${REPO_ROOT}" "${DETAILS}" "net/work" "${BATS_TEST_TMPDIR}/out/units/net" "${WORK}" "$@"
+}
+
+@test "the record's summary is appended as the CLI wrote it, after what the details already hold" {
+  summary_cli
+  export SUMMARY_TEXT=$'## Record of <net>\n\n| Check | Result |\n| --- | --- |\n| a_b | not met |\n'
+  append_summary --statement=statement.json
+  [ "${status}" -eq 0 ]
+  grep -qx "iltero record report ${BATS_TEST_TMPDIR}/out/units/net --summary --statement=statement.json" "${STUB_LOG}"
+  [[ "${output}" != *"::warning::"* ]]
+  [ "$(cat "${DETAILS}")" = "$(printf '# Earlier unit\n\n%s' "${SUMMARY_TEXT}")" ]
+}
+
+@test "the CLI's messages while it writes the summary are kept and shown with workflow commands paused" {
+  summary_cli
+  export SUMMARY_TEXT="summary"
+  append_summary
+  grep -qx "::error::injected by the record" "${WORK}/summary.txt"
+  commands_paused_around "::error::injected by the record"
+}
+
+@test "a record that does not verify still shows its summary, with a warning, and the step goes on" {
+  summary_cli
+  export SUMMARY_TEXT="UNVERIFIED: the run statement does not hold" SUMMARY_EXIT=9
+  append_summary
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"::warning::The record of unit 'net/work' does not verify. Its summary says why."* ]]
+  grep -qx "UNVERIFIED: the run statement does not hold" "${DETAILS}"
+}
+
+@test "when the CLI writes no summary, a line says so, with a warning, and the step goes on" {
+  local code
+  for code in 2 4 5 7 1; do
+    summary_cli
+    export SUMMARY_TEXT="partial" SUMMARY_EXIT="${code}"
+    append_summary
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"::warning::The CLI wrote no summary of the record of unit 'net/work'. See its output in the log."* ]]
+    grep -qxF 'The CLI wrote no summary of the record of unit net\/work. Its output in the log says why.' "${DETAILS}"
+    ! grep -q "partial" "${DETAILS}" || false
+  done
+}
+
+@test "a summary that does not end with a line break gets one, so nothing joins its last line" {
+  summary_cli
+  export SUMMARY_TEXT="last line"
+  append_summary
+  [ "$(tail -n 1 "${DETAILS}")" = "last line" ]
+  [ -z "$(tail -c 1 "${DETAILS}")" ]
+}
+
+@test "an empty summary counts as no summary" {
+  summary_cli
+  export SUMMARY_TEXT=""
+  append_summary
+  [ "${status}" -eq 0 ]
+  grep -qF 'The CLI wrote no summary of the record of unit net\/work.' "${DETAILS}"
+}
+
+@test "a summary that fits the job summary exactly is appended" {
+  summary_cli
+  export SUMMARY_TEXT=$'summary line\n'
+  head -c $((800000 - 1 - 13)) /dev/zero | tr '\0' x > "${DETAILS}"
+  append_summary
+  grep -qx "summary line" "${DETAILS}"
+  [ "$(wc -c < "${DETAILS}")" -eq 800000 ]
+}
+
+@test "a summary too long for the job summary is never cut: it goes to the log whole, and a line points there" {
+  summary_cli
+  export SUMMARY_TEXT="summary line"
+  head -c 799990 /dev/zero | tr '\0' x > "${DETAILS}"
+  append_summary
+  [ "${status}" -eq 0 ]
+  commands_paused_around "summary line"
+  ! grep -q "summary line" "${DETAILS}" || false
+  grep -qxF 'The summary of the record of unit net\/work is too long for the job summary. It is in the log.' "${DETAILS}"
+}

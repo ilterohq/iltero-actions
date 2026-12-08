@@ -42,6 +42,19 @@ the artifacts the action uploads: a whole number of 1 or more. When the input is
 retention setting applies. Any other value stops the step. `preview` keeps its records artifact for 30 days, and its
 comment artifact for 1 day.
 
+## Job summary
+
+`deploy`, `verify`, `record-iac`, `record-image` and `preview` write their results to the job summary, the page GitHub
+shows for each job. Below the results, they add the CLI's summary of each unit's record, as the CLI wrote it, from
+`iltero record report <record> --summary`. `verify` summarizes each unit's record bundle, and passes the run statement
+when `run-statement` is set. `preview` adds the same summaries to the pull request comment.
+
+- When the record does not verify, its summary says why, and the step shows a warning.
+- When the CLI writes no summary, the job summary says so, and the step shows a warning.
+
+The summary never decides the step's result. When a unit has no record, or `verify` built no bundle for it, the job
+summary shows the CLI's output for that unit instead.
+
 ## Pre-deploy stage
 
 The pre-deploy stage comes before the apply. Its check reads facts that only Iltero Platform holds, so only a project
@@ -49,8 +62,7 @@ linked to Iltero Platform runs it. A project is not linked when `.iltero/config.
 
 `deploy` always asks the CLI first, with `iltero record in-scope`, whether the unit's record from the plan stage
 requires the stage. `record-iac` asks first only in a project not linked to Iltero Platform. Before it answers, the CLI
-checks that the record is consistent with itself and with the files it cites. The job summary's details show the CLI's
-answer.
+checks that the record is consistent with itself and with the files it cites. The log shows the CLI's answer.
 
 - **`deploy` in a linked project.** When the record requires the stage, `deploy` plans the unit again just before the
   check, against the current state and with the same input variables. It waits one second first when the plan stage's
@@ -156,8 +168,8 @@ post-deploy check read the state file, also after a unit fails. A unit whose pos
 `not run` in its Post-verify cell. When a unit failed, the step exits with that unit's code. When the post-verify
 stage also fails, the log shows both errors. At the plan stage, the CLI notes in the record which later stages the
 change requires. In a tracked run, Iltero Platform's settings decide; otherwise `.iltero/config.yml` does. `deploy`
-asks the CLI with `iltero record in-scope` whether the record requires the post-verify stage, and the job summary's
-details show the CLI's answer. When the CLI cannot answer for a unit, that unit's Post-verify cell reads
+asks the CLI with `iltero record in-scope` whether the record requires the post-verify stage, and the log shows the
+CLI's answer. When the CLI cannot answer for a unit, that unit's Post-verify cell reads
 `record does not verify` or `record unreadable`. `deploy` goes on with the other units, and the step then fails.
 
 For each such unit, `deploy` takes two readings of the deployed resources. A reading is a refresh-only plan,
@@ -306,9 +318,9 @@ The readings of the workload can hold secret values, such as a container's envir
 In a local run, `record-image` verifies the unit's record after each stage, with `iltero record verify`. A local run is
 a run in a project not linked to Iltero Platform, or any run on a pull request. The CLI confirms that the record is
 consistent with itself and with the files it cites. This happens whenever the stage wrote the record, whatever the
-stage's result. The job summary's details show the CLI's output under `<unit>: record verify`. When the record
-verifies, the output ends with notes on the image's vulnerability scans, such as the age of the oldest vulnerability
-database, the age limit and who set it.
+stage's result. The job summary shows the CLI's output under `<unit>: record verify`, after the record's summary.
+When the record verifies, the output ends with notes on the image's vulnerability scans, such as the age of the
+oldest vulnerability database, the age limit and who set it.
 
 When the record does not verify, or the CLI cannot read it, the job summary reads `record does not verify` or
 `record unreadable`, and the step fails.

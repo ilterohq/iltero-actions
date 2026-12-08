@@ -279,11 +279,17 @@ cmd_run() {
     fi
   fi
   : > "${details}"
-  append_details_block "${details}" "${UNIT}: image check, ${STAGE//_/-}" "${work}/${STAGE}.txt"
-  [[ ! -f "${work}/in-scope-${STAGE}.txt" ]] \
-    || append_details_block "${details}" "${UNIT}: is the ${STAGE//_/-} stage required?" "${work}/in-scope-${STAGE}.txt"
-  [[ ! -f "${work}/verify.txt" ]] \
-    || append_details_block "${details}" "${UNIT}: record verify" "${work}/verify.txt"
+  if [[ -f "${out}/units/${UNIT}/car.json" ]]; then
+    append_record_summary "${details}" "${UNIT}" "${out}/units/${UNIT}" "${work}"
+    # The verify output's notes on the scans are not in the summary.
+    [[ ! -f "${work}/verify.txt" ]] \
+      || append_details_block "${details}" "${UNIT}: record verify" "${work}/verify.txt"
+  else
+    # With no record, the CLI's own output says why.
+    append_details_block "${details}" "${UNIT}: image check, ${STAGE//_/-}" "${work}/${STAGE}.txt"
+    [[ ! -f "${work}/in-scope-${STAGE}.txt" ]] \
+      || append_details_block "${details}" "${UNIT}: is the ${STAGE//_/-} stage required?" "${work}/in-scope-${STAGE}.txt"
+  fi
   {
     echo "## Iltero image record: $(markdown_escape "${UNIT}"), ${STAGE//_/-}"
     echo

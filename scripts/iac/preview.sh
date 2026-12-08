@@ -138,7 +138,7 @@ write_result_comment() {
   local text
   text="$(cat "${summary}")"$'\n\n'"$(cat "${details}")"
   if [[ "${#text}" -gt "${COMMENT_MAX_CHARS}" ]]; then
-    text="$(cat "${summary}")"$'\n\n'"The CLI's output is too long for a comment."
+    text="$(cat "${summary}")"$'\n\n'"The details are too long for a comment. See the job summary."
   fi
   # With very many units, the result table alone can be too long for a comment.
   if [[ "${#text}" -gt "${COMMENT_MAX_CHARS}" ]]; then
@@ -229,7 +229,12 @@ cmd_run() {
         [[ "${PLANNED_WITHOUT_UPSTREAM}" != true ]] \
           || result+=" (planned without the state of the units it reads, so the result can differ after the merge)"
         [[ "${status}" -eq 0 || "${first_status}" -ne 0 ]] || first_status="${status}"
-        append_details_block "${details}" "${name}" "${work}/plan.txt"
+        if [[ -f "${out}/units/${name}/car.json" ]]; then
+          append_record_summary "${details}" "${name}" "${out}/units/${name}" "${work}"
+        else
+          # With no record, the CLI's own output says why.
+          append_details_block "${details}" "${name}" "${work}/plan.txt"
+        fi
       fi
     fi
     token_env=""

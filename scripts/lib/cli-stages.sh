@@ -61,6 +61,53 @@ record_failure_result() {
   fi
 }
 
+# Appends to the file DETAILS the CLI's summary of the record of unit NAME at
+# TARGET, as the CLI wrote it, for the job summary or the pull request
+# comment. The CLI escapes all text from the record, so the action shows the
+# summary unchanged. ARGS are passed on to the CLI. Keeps the CLI's messages in
+# WORK/summary.txt. The action never cuts the summary: when it would make
+# DETAILS too long for the job summary, a line says that it is in the log, and
+# the log shows it. When the CLI writes no summary, a line says so. The summary
+# is only shown: its exit code never decides the step.
+append_record_summary() {
+  local details="$1"
+  local name="$2"
+  local target="$3"
+  local work="$4"
+  shift 4
+  local summary="${work}/summary.md" log="${work}/summary.txt" cli status=0
+  # The lookup returns on failure itself: callers may run this where bash
+  # ignores set -e.
+  cli="$(cli_path)" || return 1
+  "${cli}" record report "${target}" --summary "$@" > "${summary}" 2> "${log}" || status=$?
+  print_untrusted "${log}"
+  touch "${details}"
+  # A record that does not verify still has a summary, which says why.
+  if [[ ("${status}" -ne 0 && "${status}" -ne "${RECORD_DOES_NOT_VERIFY_STATUS}") || ! -s "${summary}" ]]; then
+    echo "::warning::The CLI wrote no summary of the record of unit '${name}'. See its output in the log."
+    printf '\nThe CLI wrote no summary of the record of unit %s. Its output in the log says why.\n' \
+      "$(markdown_escape "${name}")" >> "${details}"
+    return 0
+  fi
+  [[ "${status}" -eq 0 ]] \
+    || echo "::warning::The record of unit '${name}' does not verify. Its summary says why."
+  # The summary ends with a line break, so nothing written after it joins its
+  # last line.
+  [[ -z "$(tail -c 1 "${summary}")" ]] || echo >> "${summary}"
+  # One more byte for the blank line before the summary.
+  if [[ $(($(wc -c < "${details}") + 1 + $(wc -c < "${summary}"))) -gt "${SUMMARY_DETAILS_MAX_BYTES}" ]]; then
+    echo "The summary of the record of unit '${name}':"
+    print_untrusted "${summary}"
+    printf '\nThe summary of the record of unit %s is too long for the job summary. It is in the log.\n' \
+      "$(markdown_escape "${name}")" >> "${details}"
+    return 0
+  fi
+  {
+    echo
+    cat "${summary}"
+  } >> "${details}"
+}
+
 # The exit code of `iltero scanners install` when a scanner, or the scanner
 # folder, fails the CLI's integrity check against the pinned digests.
 readonly SCANNER_INTEGRITY_FAILED_STATUS=9

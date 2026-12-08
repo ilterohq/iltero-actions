@@ -41,6 +41,10 @@ if [[ "$1 $2" == "record build" ]]; then
   echo "built <${unit}>"
   exit 0
 fi
+if [[ "$1 $2 $4" == "record report --summary" ]]; then
+  echo "### Summary of <${3##*/units/}>"
+  exit 0
+fi
 if [[ "$1 $2" == "record report" ]]; then
   unit="$(basename "$(dirname "$3")")" format="${4#--format=}" dir="${5#--out=}"
   [[ "${format}" == markdown ]] && extension=md || extension="${format}"
@@ -229,14 +233,33 @@ STUB
   commands_paused_around "built <network>"
 }
 
-@test "the summary shows the CLI's output with HTML escaped" {
+@test "the summary shows each bundle's summary as the CLI wrote it, in place of the CLI's output" {
+  run "${VERIFY}" run "${OUT}"
+  [ "${status}" -eq 0 ]
+  grep -q "^iltero record report ${OUT}/units/network/car-0001/ --summary " "${STUB_LOG}"
+  grep -qx "### Summary of <network/car-0001/>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <compute/car-0001/>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "built &lt;network&gt;" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a verify that fails for another reason than a record that does not verify also shows its output" {
+  echo 5 > "${MARKS}/exit-verify-network"
+  echo 9 > "${MARKS}/exit-verify-compute"
+  run "${VERIFY}" run "${OUT}"
+  grep -q "<summary>network: verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "<summary>compute: verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a unit whose bundle was not verified shows the CLI's output with HTML escaped, and no summary" {
+  touch "${MARKS}/no-bundle-network"
   run "${VERIFY}" run "${OUT}"
   grep -q "built &lt;network&gt;" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report ${OUT}/units/network" "${STUB_LOG}" || false
 }
 
 # --- report ------------------------------------------------------------------
 
-@test "each unit's bundle gets a report, as an HTML page for the artifact and in the summary" {
+@test "each unit's bundle gets a report, as an HTML page and Markdown for the artifact, and not in the summary" {
   run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
   local reports="${RUNNER_TEMP}/iltero-verify/production/${STACK_FOLDER}/reports"
@@ -244,8 +267,8 @@ STUB
   grep -q "^iltero record report ${OUT}/units/network/car-0001/ --format=html --out=${reports}/network " "${STUB_LOG}"
   grep -q "^iltero record report ${OUT}/units/compute/car-0001/ --format=markdown --out=${reports}/compute " "${STUB_LOG}"
   [ -f "${reports}/network/record-report.html" ]
-  grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}"
+  [ -f "${reports}/compute/record-report.md" ]
+  ! grep -q "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}" || false
   commands_paused_around "report written for network"
 }
 
@@ -259,7 +282,7 @@ STUB
 @test "with report false, verify writes no report" {
   WRITE_REPORT=false run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
-  ! grep -q "record report" "${STUB_LOG}" || false
+  ! grep -q "record report .*--format=" "${STUB_LOG}" || false
   ! grep -q "^report-directory=" "${GITHUB_OUTPUT}" || false
 }
 
@@ -400,7 +423,7 @@ STUB
   [ -n "$(ls "${first}")" ]
 }
 
-@test "the run statement the step names is passed, as an absolute path, to each unit's verify and report" {
+@test "the run statement the step names is passed, as an absolute path, to each unit's verify, summary and report" {
   echo '{}' > statement.json
   RUN_STATEMENT=statement.json run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
@@ -408,6 +431,7 @@ STUB
   for unit in network compute; do
     grep -q "^iltero record verify ${OUT}/units/${unit}/car-0001/ --statement=${STACK}/statement.json " "${STUB_LOG}"
     [ "$(grep -c "^iltero record report ${OUT}/units/${unit}/car-0001/ --format=[a-z]* --out=[^ ]* --statement=${STACK}/statement.json " "${STUB_LOG}")" -eq 2 ]
+    grep -q "^iltero record report ${OUT}/units/${unit}/car-0001/ --summary --statement=${STACK}/statement.json " "${STUB_LOG}"
   done
 }
 

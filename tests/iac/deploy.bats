@@ -97,6 +97,10 @@ if [[ "$1 $2" == "state check" ]]; then
   [[ -e "${mark}" ]] && exit "$(cat "${mark}")"
   exit 0
 fi
+if [[ "$1 $2 $4" == "record report --summary" ]]; then
+  echo "### Summary of <${3##*/units/}>"
+  exit 0
+fi
 if [[ "$1 $2" == "record report" ]]; then
   unit="$(basename "$3")" format="${4#--format=}" dir="${5#--out=}"
   [[ "${format}" == markdown ]] && extension=md || extension="${format}"
@@ -300,7 +304,7 @@ deploy() {
   LINKED=false deploy
   [ "${status}" -eq 1 ]
   grep -q "| network | passed | required, needs the server | not run | not run |" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: is the pre-deploy stage required?</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
   [[ "${output}" == *"::error::The record of unit 'network' requires the pre-deploy stage, which only a project linked to the server can run."* ]]
   [[ "${output}" != *"out_of_scope"* ]]
   ! grep -q -- "iac check --stage=pre_deploy" "${STUB_LOG}" || false
@@ -790,9 +794,8 @@ deploy() {
   deploy
   [ "${status}" -eq 0 ]
   grep -q "^iltero record in-scope ${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out/units/network --stage=post_verify$" "${STUB_LOG}"
-  grep -qx "The post_verify stage is in scope." "${GITHUB_STEP_SUMMARY}"
+  commands_paused_around "The post_verify stage is in scope."
   commands_paused_around "::error::injected by the record"
-  grep -q "<summary>network: is the post-verify stage required?</summary>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the summary lists the units after a failed unit as not run" {
@@ -905,7 +908,6 @@ deploy() {
   [ "$(cat "${readings}/second.json")" = '{}' ]
   [ "$(output_value readings-directory)" = "${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/readings" ]
   grep -q "| network | passed | passed | applied | passed | passed |" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: post-verify</summary>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "post-verify gets the same state file that post-deploy got, unchanged by the readings" {
@@ -1078,16 +1080,24 @@ deploy() {
   [ -n "$(find "${readings}/network/first.json" -perm 600)" ]
 }
 
-@test "the summary names each stage's output in words" {
+@test "the summary shows each unit's record summary as the CLI wrote it, after the table, in place of the CLI's output" {
   deploy
-  grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: pre-deploy</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: post-deploy</summary>" "${GITHUB_STEP_SUMMARY}"
+  [ "${status}" -eq 0 ]
+  local out="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out"
+  grep -qx "iltero record report ${out}/units/network --summary" "${STUB_LOG}"
+  [ "$(grep -n '^### Summary of <' "${GITHUB_STEP_SUMMARY}" | cut -d: -f2)" = $'### Summary of <network>\n### Summary of <compute>' ]
+  [ "$(grep -n '^| compute |' "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" -lt "$(grep -n '^### Summary of <network>' "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" ]
+  ! grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}" || false
+  ! grep -q "plan &lt;checked&gt; for network" "${GITHUB_STEP_SUMMARY}" || false
 }
 
-@test "the summary shows the CLI's output with HTML escaped" {
+@test "a unit with no record shows each stage's output in words, with HTML escaped" {
+  echo 3 > "${MARKS}/exit-plan-network"
+  touch "${MARKS}/no-record-network"
   deploy
+  grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}"
   grep -q "plan &lt;checked&gt; for network" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report .*network --summary" "${STUB_LOG}" || false
 }
 
 @test "a re-run names its records artifact after its own attempt" {
@@ -1207,7 +1217,7 @@ deploy() {
 
 # --- report ------------------------------------------------------------------
 
-@test "each unit's record gets a report, as an HTML page for the artifact and in the summary" {
+@test "each unit's record gets a report, as an HTML page and Markdown for the artifact, and not in the summary" {
   deploy
   [ "${status}" -eq 0 ]
   local reports="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/reports" out="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out"
@@ -1215,14 +1225,14 @@ deploy() {
   grep -qx "iltero record report ${out}/units/network --format=html --out=${reports}/network" "${STUB_LOG}"
   grep -qx "iltero record report ${out}/units/compute --format=markdown --out=${reports}/compute" "${STUB_LOG}"
   [ -f "${reports}/network/record-report.html" ]
-  grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}"
+  [ -f "${reports}/compute/record-report.md" ]
+  ! grep -q "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}" || false
 }
 
 @test "with report false, no report is written" {
   WRITE_REPORT=false deploy
   [ "${status}" -eq 0 ]
-  ! grep -q "record report" "${STUB_LOG}" || false
+  ! grep -q "record report .*--format=" "${STUB_LOG}" || false
   ! grep -q "^report-directory=" "${GITHUB_OUTPUT}" || false
 }
 
@@ -1259,16 +1269,6 @@ deploy() {
   echo 9 > "${MARKS}/exit-report-network"
   deploy
   [ "${status}" -eq 3 ]
-}
-
-@test "a report too long for the job summary points to the artifact instead" {
-  local big="${BATS_TEST_TMPDIR}/big"
-  head -c 800001 /dev/zero | tr '\0' 'x' > "${big}"
-  sed -i.bak "s|echo \"report <\${format}> of \${unit}\" > |cat '${big}' > |" "${TOOLS}/venv/bin/iltero"
-  deploy
-  [ "${status}" -eq 0 ]
-  grep -qx "The report of unit network is too long for the job summary. It is in the report artifact." "${GITHUB_STEP_SUMMARY}"
-  ! grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}" || false
 }
 
 @test "a report the CLI does not write fails the step after every unit deploys, and no earlier report stays" {

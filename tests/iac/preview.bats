@@ -93,7 +93,21 @@ if [[ "$1 $2" == "config show" ]]; then
   echo "{\"linked\": ${LINKED}, \"stack_id\": null}"
   exit 0
 fi
+if [[ "$1 $2 $4" == "record report --summary" ]]; then
+  echo "### Summary of <${3##*/units/}>"
+  exit 0
+fi
 if [[ "$1 $2" == "iac check" ]]; then
+  if [[ -n "${WRITE_RECORD:-}" ]]; then
+    for arg in "$@"; do
+      case "${arg}" in
+        --unit=*) unit="${arg#--unit=}" ;;
+        --out=*) out="${arg#--out=}" ;;
+      esac
+    done
+    mkdir -p "${out}/units/${unit}"
+    touch "${out}/units/${unit}/car.json"
+  fi
   echo "${CHECK_OUTPUT}"
   # STOP_PID_FILE holds the ID of a process to stop with TERM, as the guard stops a step.
   [[ -z "${STOP_PID_FILE:-}" ]] || { kill -TERM "$(cat "${STOP_PID_FILE}")"; sleep 5; }
@@ -731,6 +745,16 @@ HCL
   ! grep -q "has not finished" "${comment}" || false
 }
 
+@test "a unit with a record shows the record's summary as the CLI wrote it, in the comment and the job summary, in place of the CLI's output" {
+  aws_unit units/network
+  WRITE_RECORD=true run "${PREVIEW}" run production
+  local comment="${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/comment/comment.md"
+  grep -q "^iltero record report ${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/out/units/network --summary ILTERO_OPA_PATH=" "${STUB_LOG}"
+  grep -qx "### Summary of <network>" "${comment}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "verdict &lt;b&gt;fail" "${comment}" || false
+}
+
 @test "until the run finishes, the comment says the preview has not finished" {
   run "${PREVIEW}" environment
   [ "${status}" -eq 0 ]
@@ -764,9 +788,22 @@ HCL
   CHECK_OUTPUT="$(printf 'x%.0s' {1..60001})" run "${PREVIEW}" run production
   local comment="${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/comment/comment.md"
   grep -q "^| network | passed |$" "${comment}"
-  grep -q "The CLI's output is too long for a comment." "${comment}"
+  grep -qx "The details are too long for a comment. See the job summary." "${comment}"
   ! grep -q "<details>" "${comment}" || false
   grep -q "xxxxxxxxxx" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "record summaries too long for a comment are left to the job summary" {
+  aws_unit units/network
+  aws_unit units/compute
+  sed -i.bak 's|^  echo "### Summary of <${3##\*/units/}>"$|  echo "### Summary of <${3##*/units/}>"; printf "y%.0s" {1..30001}; echo|' "${TOOLS}/venv/bin/iltero"
+  WRITE_RECORD=true run "${PREVIEW}" run production
+  local comment="${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/comment/comment.md"
+  grep -q "^| network | passed |$" "${comment}"
+  grep -qx "The details are too long for a comment. See the job summary." "${comment}"
+  ! grep -q "Summary of" "${comment}" || false
+  grep -qx "### Summary of <compute>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a run without its GitHub context writes no comment, fails, and still sets the records directory" {

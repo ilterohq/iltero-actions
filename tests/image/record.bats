@@ -41,6 +41,10 @@ case "$1 $2" in
     [[ ! -e "${MARKS}/in-scope-exit" ]] || exit "$(cat "${MARKS}/in-scope-exit")"
     exit 0
     ;;
+  "record report")
+    echo "### Summary of <${3##*/units/}>"
+    exit 0
+    ;;
   "record verify")
     echo "trust file: ${ILTERO_OPERATOR_TRUST_FILE:-}" >> "${STUB_LOG}"
     echo "::warning::notes <on the scans> for $3"
@@ -392,11 +396,21 @@ STUB
 
 # --- summary -----------------------------------------------------------------
 
-@test "the summary names the unit and image, and shows the CLI's output escaped" {
+@test "the summary names the unit and image, then shows the record's summary as the CLI wrote it, in place of the check's output" {
   run "${RECORD}" run plan
   grep -q "^## Iltero image record: root, plan$" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "iltero record report ${RECORDS}/units/root --summary" "${STUB_LOG}"
+  grep -qx "### Summary of <root>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "<summary>root: image check, plan</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a unit with no record shows the check's output with HTML escaped" {
+  sed -i.bak 's|^touch "${out}/units/${unit}/car.json"$|:|' "${TOOLS}/venv/bin/iltero"
+  echo 1 > "${MARKS}/exit-check"
+  run "${RECORD}" run plan
   grep -q "<summary>root: image check, plan</summary>" "${GITHUB_STEP_SUMMARY}"
   grep -q "image &lt;checked&gt; for root" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report" "${STUB_LOG}" || false
 }
 
 @test "a line of the CLI's output cannot act as a workflow command" {
@@ -515,7 +529,7 @@ run_post_verify() {
   grep -qx "iltero record in-scope ${DEPLOYMENTS}/units/root --stage=post_verify" "${STUB_LOG}"
   [ "$(grep -E "^iltero (image check|record in-scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord in-scope' ]
   grep -q "^Result: not required\.$" "${GITHUB_STEP_SUMMARY}"
-  [ "$(grep -o "<summary>root: [^<]*</summary>" "${GITHUB_STEP_SUMMARY}")" == $'<summary>root: image check, post-verify</summary>\n<summary>root: is the post-verify stage required?</summary>' ]
+  grep -qx "### Summary of <root>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the CLI's answer to whether the record requires post_verify is shown with workflow commands paused" {
@@ -706,7 +720,7 @@ run_post_verify() {
   IMAGE="${DEPLOYED}" ENVIRONMENT=production run "${RECORD}" run pre_deploy
   grep -q "^## Iltero image record: root, pre-deploy$" "${GITHUB_STEP_SUMMARY}"
   grep -q "^Environment: production\.$" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>root: image check, pre-deploy</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <root>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the action passes every input to the script" {
@@ -757,7 +771,7 @@ run_local_plan() {
   [ "${status}" -eq 0 ]
   grep -qx "iltero record verify ${RECORDS}/units/root" "${STUB_LOG}"
   [ "$(grep -E "^iltero (image check|record verify) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord verify' ]
-  grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  [ "$(grep -n "^### Summary of <root>$" "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" -lt "$(grep -n "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" ]
   grep -q "notes &lt;on the scans&gt; for ${RECORDS}/units/root" "${GITHUB_STEP_SUMMARY}"
   commands_paused_around "::warning::notes <on the scans> for ${RECORDS}/units/root"
   grep -q "^Result: passed\.$" "${GITHUB_STEP_SUMMARY}"

@@ -14,19 +14,16 @@ report_enabled() {
 }
 
 # Has the CLI write a report of the record or record bundle at TARGET, as an
-# HTML page and as Markdown, into REPORT_DIR/NAME. Appends the Markdown to
-# DETAILS as a collapsed section, or a pointer to the artifact when it would
-# make DETAILS too long for the job summary. ARGS are passed on to the CLI's
-# report. The report exits with the record's verification code: a code other
-# than 0 is only a warning. Returns 1 when the CLI did not write both files, so
-# the caller fails the job.
+# HTML page and as Markdown, into REPORT_DIR/NAME, for the report artifact.
+# ARGS are passed on to the CLI's report. The report exits with the record's
+# verification code: a code other than 0 is only a warning. Returns 1 when the
+# CLI did not write both files, so the caller fails the job.
 write_report() {
   local name="$1"
   local target="$2"
   local report_dir="$3"
-  local details="$4"
-  local log="$5"
-  shift 5
+  local log="$4"
+  shift 4
   local args=("$@")
   local dir="${report_dir}/${name}" cli status=0 format
   cli="$(cli_path)"
@@ -46,18 +43,4 @@ write_report() {
       return 1
     fi
   done
-  touch "${details}"
-  local size
-  size=$(($(wc -c < "${details}") + $(wc -c < "${dir}/${REPORT_MARKDOWN_FILE}")))
-  if [[ "${size}" -gt "${SUMMARY_DETAILS_MAX_BYTES}" ]]; then
-    printf '\nThe report of unit %s is too long for the job summary. It is in the report artifact.\n' "${name}" >> "${details}"
-    return 0
-  fi
-  {
-    echo "<details><summary>${name}: report</summary>"
-    echo
-    cat "${dir}/${REPORT_MARKDOWN_FILE}"
-    echo
-    echo "</details>"
-  } >> "${details}"
 }
