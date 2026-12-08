@@ -93,6 +93,12 @@ if [[ "$1 $2" == "config show" ]]; then
   echo "{\"linked\": ${LINKED}, \"stack_id\": null}"
   exit 0
 fi
+if [[ "$1 $2" == "record verify" ]]; then
+  echo "record <verified> ${3##*/units/}"
+  mark="${MARKS:-/nonexistent}/exit-verify-${3##*/units/}"
+  [[ -e "${mark}" ]] && exit "$(cat "${mark}")"
+  exit 0
+fi
 if [[ "$1 $2 $4" == "record report --summary" ]]; then
   echo "### Summary of <${3##*/units/}>"
   exit 0
@@ -862,4 +868,37 @@ HCL
   grep -qx "The result is too long for a comment." "${comment}"
   ! grep -q "unit-1 " "${comment}" || false
   [ "$(wc -c < "${comment}")" -lt 60000 ]
+}
+
+# --- verifying the record ----------------------------------------------------
+
+@test "a record that does not verify fails the preview, and the comment says so" {
+  aws_unit units/network
+  export MARKS="${BATS_TEST_TMPDIR}/marks"
+  mkdir -p "${MARKS}"
+  echo 9 > "${MARKS}/exit-verify-network"
+  WRITE_RECORD=true run "${PREVIEW}" run production
+  [ "${status}" -eq 9 ]
+  local comment="${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/comment/comment.md"
+  grep -q "^| network | record does not verify |$" "${comment}"
+  [[ "${output}" == *"::error::The CLI could not verify the record of unit 'network'."* ]]
+  grep -q "<summary>network: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a record that verifies keeps the preview's result" {
+  aws_unit units/network
+  WRITE_RECORD=true run "${PREVIEW}" run production
+  [ "${status}" -eq 0 ]
+  grep -q "^iltero record verify ${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/out/units/network " "${STUB_LOG}"
+  grep -q "^| network | passed |$" "${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/comment/comment.md"
+}
+
+@test "a failed check whose record does not verify ends with the record check's code, and its result names the record" {
+  aws_unit units/network
+  export MARKS="${BATS_TEST_TMPDIR}/marks"
+  mkdir -p "${MARKS}"
+  echo 9 > "${MARKS}/exit-verify-network"
+  CHECK_EXIT=1 WRITE_RECORD=true run "${PREVIEW}" run production
+  [ "${status}" -eq 9 ]
+  grep -q "^| network | record does not verify |$" "${RUNNER_TEMP}/iltero-preview/${STACK_FOLDER}/comment/comment.md"
 }

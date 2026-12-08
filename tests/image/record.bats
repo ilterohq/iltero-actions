@@ -787,7 +787,7 @@ run_local_plan() {
   grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
-@test "in a tracked run, the record is not verified at any stage" {
+@test "in a tracked run, the record is verified at every stage, and one that does not verify fails the step" {
   run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   local stage
@@ -797,8 +797,11 @@ run_local_plan() {
   done
   run_post_verify
   [ "${status}" -eq 0 ]
-  ! grep -q "record verify" "${STUB_LOG}" || false
-  ! grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+  [ "$(grep -c "^iltero record verify " "${STUB_LOG}")" -eq 4 ]
+  echo 9 > "${MARKS}/verify-exit"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 9 ]
+  grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "in a local run, the record is verified after a check that failed, was undecided or did not run every required check" {
@@ -877,4 +880,13 @@ run_local_plan() {
   ILTERO_OPERATOR_TRUST_FILE=/elsewhere/trust.json run_local_plan
   [ "${status}" -eq 0 ]
   grep -qx "trust file: " "${STUB_LOG}"
+}
+
+@test "in a tracked run, the verify output is in the summary only when the record does not verify" {
+  run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  ! grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+  echo 9 > "${MARKS}/verify-exit"
+  run "${RECORD}" run plan
+  grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
 }

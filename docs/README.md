@@ -49,11 +49,29 @@ shows for each job. Below the results, they add the CLI's summary of each unit's
 `iltero record report <record> --summary`. `verify` summarizes each unit's record bundle, and passes the run statement
 when `run-statement` is set. `preview` adds the same summaries to the pull request comment.
 
-- When the record does not verify, its summary says why, and the step shows a warning.
+- When the record does not verify, its summary says why. The [record check](#record-check) then fails the step.
 - When the CLI writes no summary, the job summary says so, and the step shows a warning.
+- When a summary is too long for the job summary, the job summary says so, and the log shows the whole summary.
 
 The summary never decides the step's result. When a unit has no record, or `verify` built no bundle for it, the job
 summary shows the CLI's output for that unit instead.
+
+## Record check
+
+`deploy`, `record-iac`, `record-image` and `preview` verify each record they write, with `iltero record verify`, right
+after the stage. They do this in tracked and local runs alike. The CLI confirms that the record is consistent with
+itself and with the files it cites. When the record does not verify, or the CLI cannot read it, the step fails with the
+CLI's exit code, also when the stage failed too, and the job summary shows the CLI's output under
+`<unit>: record verify`.
+
+- **`deploy`** verifies a unit's record after the unit's stages, and again after its post-verify stage. A unit whose
+  record fails the check counts as failed. When the check after the unit's stages fails, `deploy` deploys no later unit.
+  Any change it applied to the unit stays applied. The last column of the job summary's table, Record, reads
+  `verifies`, `none` when the unit has no record, `record does not verify`, `record unreadable`, or `not run`.
+- **`record-iac`** and **`record-image`**: the job summary's result reads `record does not verify` or
+  `record unreadable`.
+- **`preview`**: the unit's result in the job summary and the pull request comment reads `record does not verify` or
+  `record unreadable`.
 
 ## Pre-deploy stage
 
@@ -315,18 +333,12 @@ The readings of the workload can hold secret values, such as a container's envir
 
 ## Image record check
 
-In a local run, `record-image` verifies the unit's record after each stage, with `iltero record verify`. A local run is
-a run in a project not linked to Iltero Platform, or any run on a pull request. The CLI confirms that the record is
-consistent with itself and with the files it cites. This happens whenever the stage wrote the record, whatever the
-stage's result. The job summary shows the CLI's output under `<unit>: record verify`, after the record's summary.
-When the record verifies, the output ends with notes on the image's vulnerability scans, such as the age of the
-oldest vulnerability database, the age limit and who set it.
+In a local run, when the stage wrote the record, the job summary of `record-image` shows the output of the record check
+under `<unit>: record verify`, after the record's summary, also when the record verifies. The output then ends with
+notes on the image's vulnerability scans, such as the age of the oldest vulnerability database, the age limit and who
+set it.
 
-When the record does not verify, or the CLI cannot read it, the job summary reads `record does not verify` or
-`record unreadable`, and the step fails.
-
-In a tracked run, `record-image` does not verify the record. After the run ends, verify it with the `verify` action,
-giving the run statement in its `run-statement` input.
+To check the record of a tracked run against its run statement, use the `verify` action after the run ends.
 
 ## Verify records
 

@@ -193,7 +193,7 @@ cmd_run() {
 
   trust_paths "${out}" "${units}" "${summary}" "${details}"
 
-  local first_status=0 name dir work status result token_env
+  local first_status=0 name dir work status result token_env verify_status
   while IFS=$'\t' read -r name dir; do
     work="${work_root}/units/${name}"
     # Each unit starts with an empty work directory, so no earlier output shows.
@@ -226,11 +226,22 @@ cmd_run() {
         check_stage "${work}" plan --plan="${work}/plan.json" --saved-plan="${work}/${TOOL_SAVED_PLAN_FILE}" \
           --environment="${environment}" --unit="${name}" --out="${out}" --local || status=$?
         result="$(check_result "${status}")"
+        verify_status=0
+        if [[ -f "${out}/units/${name}/car.json" ]]; then
+          verify_written_record "${work}" "${out}" "${name}" || verify_status=$?
+          if [[ "${verify_status}" -ne 0 ]]; then
+            status="${verify_status}"
+            result="$(record_failure_result "${verify_status}")"
+            echo "::error::The CLI could not verify the record of unit '${name}'. Its output above, and in the job summary, says why."
+          fi
+        fi
         [[ "${PLANNED_WITHOUT_UPSTREAM}" != true ]] \
           || result+=" (planned without the state of the units it reads, so the result can differ after the merge)"
         [[ "${status}" -eq 0 || "${first_status}" -ne 0 ]] || first_status="${status}"
         if [[ -f "${out}/units/${name}/car.json" ]]; then
           append_record_summary "${details}" "${name}" "${out}/units/${name}" "${work}"
+          [[ "${verify_status}" -eq 0 ]] \
+            || append_details_block "${details}" "${name}: record verify" "${work}/verify.txt"
         else
           # With no record, the CLI's own output says why.
           append_details_block "${details}" "${name}" "${work}/plan.txt"

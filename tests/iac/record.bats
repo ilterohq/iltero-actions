@@ -82,6 +82,11 @@ case "$1 $2" in
     [[ ! -e "${MARKS}/exit-state" ]] || exit "$(cat "${MARKS}/exit-state")"
     exit 0
     ;;
+  "record verify")
+    echo "record <verified> ${3##*/units/}"
+    [[ ! -e "${MARKS}/exit-verify" ]] || exit "$(cat "${MARKS}/exit-verify")"
+    exit 0
+    ;;
   "record report")
     if [[ "$4" == --summary ]]; then
       echo "### Summary of <${3##*/units/}>"
@@ -957,4 +962,49 @@ stage_call() {
   [ "${status}" -eq 0 ]
   grep -q "^iltero iac check --stage=plan " "${STUB_LOG}"
   ! grep -q "operator trust file reached the CLI" "${STUB_LOG}" || false
+}
+
+# --- verifying the record ----------------------------------------------------
+
+@test "the unit's record is verified after the stage, with the CLI's output shown paused" {
+  run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  grep -qx "iltero record verify ${RECORDS}/units/network" "${STUB_LOG}"
+  commands_paused_around "record <verified> network"
+  ! grep -q "<summary>network: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a record that does not verify fails the step with the CLI's code, in a tracked and a local run" {
+  local linked
+  echo 9 > "${MARKS}/exit-verify"
+  for linked in true false; do
+    : > "${GITHUB_STEP_SUMMARY}"
+    LINKED="${linked}" run "${RECORD}" run plan
+    [ "${status}" -eq 9 ]
+    [[ "${output}" == *"::error::The CLI could not verify the record of unit 'network'. Its output above, and in the job summary, says why."* ]]
+    grep -q "Result: record does not verify." "${GITHUB_STEP_SUMMARY}"
+    grep -q "<summary>network: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  done
+}
+
+@test "a record the CLI cannot read fails the step with the CLI's code" {
+  echo 5 > "${MARKS}/exit-verify"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 5 ]
+  grep -q "Result: record unreadable." "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a failed stage with no record has none to verify, and keeps its code" {
+  echo 4 > "${MARKS}/exit-state"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 4 ]
+  ! grep -q "record verify" "${STUB_LOG}" || false
+}
+
+@test "a failed stage whose record does not verify ends with the record check's code, and its result names the record" {
+  echo 6 > "${MARKS}/exit-plan"
+  echo 9 > "${MARKS}/exit-verify"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 9 ]
+  grep -q "Result: record does not verify." "${GITHUB_STEP_SUMMARY}"
 }

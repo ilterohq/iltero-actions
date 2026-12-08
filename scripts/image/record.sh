@@ -263,26 +263,25 @@ cmd_run() {
       result="not required"
     fi
   fi
-  if [[ "${linked}" == false ]] && record_written "${check_status}"; then
-    # In a local run, the CLI checks the record and the files it cites. For an
-    # image, its text output ends with notes on the vulnerability scans, such as
-    # the age of the oldest vulnerability database and the age limit. A record
-    # that does not verify cannot back any result it holds, so its failure
-    # decides the step. A tracked run's record is verified against the run
-    # statement the server signs when the run ends.
+  if record_written "${check_status}"; then
+    # The CLI checks the record and the files it cites. For an image, its text
+    # output ends with notes on the vulnerability scans, such as the age of the
+    # oldest vulnerability database and the age limit.
     local verify_status=0
-    run_cli_logged "${work}/verify.txt" record verify "${out}/units/${UNIT}" || verify_status=$?
+    verify_written_record "${work}" "${out}" "${UNIT}" || verify_status=$?
     if [[ "${verify_status}" -ne 0 ]]; then
       status="${verify_status}"
-      result="$(record_failure_result "${status}")"
+      result="$(record_failure_result "${verify_status}")"
       verify_error="The CLI could not verify the record of unit '${UNIT}'. Its output above, and in the job summary, says why."
     fi
   fi
   : > "${details}"
   if [[ -f "${out}/units/${UNIT}/car.json" ]]; then
     append_record_summary "${details}" "${UNIT}" "${out}/units/${UNIT}" "${work}"
-    # The verify output's notes on the scans are not in the summary.
-    [[ ! -f "${work}/verify.txt" ]] \
+    # In a local run, the verify output's notes on the scans are not in the
+    # summary. In a tracked run, the output is shown when the record does not
+    # verify.
+    [[ ! -f "${work}/verify.txt" || ("${linked}" == true && -z "${verify_error}") ]] \
       || append_details_block "${details}" "${UNIT}: record verify" "${work}/verify.txt"
   else
     # With no record, the CLI's own output says why.

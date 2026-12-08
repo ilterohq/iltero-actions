@@ -50,6 +50,21 @@ record_requires_stage() {
   esac
 }
 
+# Verifies the record of UNIT in OUT, which the step has just written. Keeps the
+# CLI's output in WORK/verify.txt and shows it with workflow commands paused.
+# Returns the CLI's exit code. A record that does not verify cannot back any
+# result it holds, so the caller fails the step on any code other than 0. When
+# the stage failed too, the step ends with the record check's code.
+# Without a run statement, the CLI checks that the record of a tracked run
+# holds together; the statement the server signs when the run ends is checked
+# later.
+verify_written_record() {
+  local work="$1"
+  local out="$2"
+  local unit="$3"
+  run_cli_logged "${work}/verify.txt" record verify "${out}/units/${unit}"
+}
+
 # Prints the summary cell for a record the CLI could not verify or read, from
 # its exit code STATUS.
 record_failure_result() {

@@ -287,10 +287,21 @@ cmd_run() {
     fi
   fi
 
+  local verify_status=0
+  if [[ -f "${out}/units/${UNIT}/car.json" ]]; then
+    verify_written_record "${work}" "${out}" "${UNIT}" || verify_status=$?
+    if [[ "${verify_status}" -ne 0 ]]; then
+      status="${verify_status}"
+      result="$(record_failure_result "${verify_status}")"
+    fi
+  fi
+
   local details="${work}/details.md" step report_missing=0
   : > "${details}"
   if [[ -f "${out}/units/${UNIT}/car.json" ]]; then
     append_record_summary "${details}" "${UNIT}" "${out}/units/${UNIT}" "${work}"
+    [[ "${verify_status}" -eq 0 ]] \
+      || append_details_block "${details}" "${UNIT}: record verify" "${work}/verify.txt"
     [[ "${report}" != true ]] \
       || write_report "${UNIT}" "${out}/units/${UNIT}" "${reports}" "${work}/report.txt" || report_missing=1
   else
@@ -308,6 +319,8 @@ cmd_run() {
     cat "${details}"
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+  [[ "${verify_status}" -eq 0 ]] \
+    || exit_with_error "${status}" "The CLI could not verify the record of unit '${UNIT}'. Its output above, and in the job summary, says why."
   [[ "${status}" -eq 0 ]] || exit "${status}"
   [[ "${report_missing}" -eq 0 ]] || die "The CLI wrote no report for unit '${UNIT}'. See the log."
 }

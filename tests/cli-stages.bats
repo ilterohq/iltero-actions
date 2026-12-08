@@ -117,3 +117,18 @@ append_summary() {
   ! grep -q "summary line" "${DETAILS}" || false
   grep -qxF 'The summary of the record of unit net\/work is too long for the job summary. It is in the log.' "${DETAILS}"
 }
+
+# --- verifying a record ------------------------------------------------------
+
+@test "a record the step wrote is verified by the CLI, with its output kept and shown paused, and the CLI's code returned" {
+  summary_cli
+  run bash -c 'source "$1/scripts/lib/common.sh"; source "$1/scripts/lib/cli-stages.sh"; verify_written_record "$2" "$3" net' \
+    _ "${REPO_ROOT}" "${WORK}" "${BATS_TEST_TMPDIR}/out"
+  [ "${status}" -eq 0 ]
+  grep -qx "iltero record verify ${BATS_TEST_TMPDIR}/out/units/net" "${STUB_LOG}"
+  grep -qx "::error::injected by the record" "${WORK}/verify.txt"
+  commands_paused_around "::error::injected by the record"
+  SUMMARY_EXIT=9 run bash -c 'source "$1/scripts/lib/common.sh"; source "$1/scripts/lib/cli-stages.sh"; verify_written_record "$2" "$3" net' \
+    _ "${REPO_ROOT}" "${WORK}" "${BATS_TEST_TMPDIR}/out"
+  [ "${status}" -eq 9 ]
+}
