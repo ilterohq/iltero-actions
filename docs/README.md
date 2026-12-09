@@ -78,7 +78,7 @@ CLI's exit code, also when the stage failed too, and the job summary shows the C
 The pre-deploy stage comes before the apply. Its check reads facts that only Iltero Platform holds, so only a project
 linked to Iltero Platform runs it. A project is not linked when `.iltero/config.yml` has no `platform` section.
 
-`deploy` always asks the CLI first, with `iltero record in-scope`, whether the unit's record from the plan stage
+`deploy` always asks the CLI first, with `iltero record scope`, whether the unit's record from the plan stage
 requires the stage. `record-iac` asks first only in a project not linked to Iltero Platform. Before it answers, the CLI
 checks that the record is consistent with itself and with the files it cites. The log shows the CLI's answer.
 
@@ -186,7 +186,7 @@ post-deploy check read the state file, also after a unit fails. A unit whose pos
 `not run` in its Post-verify cell. When a unit failed, the step exits with that unit's code. When the post-verify
 stage also fails, the log shows both errors. At the plan stage, the CLI notes in the record which later stages the
 change requires. In a tracked run, Iltero Platform's settings decide; otherwise `.iltero/config.yml` does. `deploy`
-asks the CLI with `iltero record in-scope` whether the record requires the post-verify stage, and the log shows the
+asks the CLI with `iltero record scope` whether the record requires the post-verify stage, and the log shows the
 CLI's answer. When the CLI cannot answer for a unit, that unit's Post-verify cell reads
 `record does not verify` or `record unreadable`. `deploy` goes on with the other units, and the step then fails.
 

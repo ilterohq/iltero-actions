@@ -286,8 +286,8 @@ cmd_run() {
   else
     # With no record, the CLI's own output says why.
     append_details_block "${details}" "${UNIT}: image check, ${STAGE//_/-}" "${work}/${STAGE}.txt"
-    [[ ! -f "${work}/in-scope-${STAGE}.txt" ]] \
-      || append_details_block "${details}" "${UNIT}: is the ${STAGE//_/-} stage required?" "${work}/in-scope-${STAGE}.txt"
+    [[ ! -f "${work}/scope-${STAGE}.txt" ]] \
+      || append_details_block "${details}" "${UNIT}: is the ${STAGE//_/-} stage required?" "${work}/scope-${STAGE}.txt"
   fi
   {
     echo "## Iltero image record: $(markdown_escape "${UNIT}"), ${STAGE//_/-}"

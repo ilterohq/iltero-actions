@@ -71,8 +71,8 @@ STUB
   # post-verify when expects-post-verify-<unit> exists and is unreadable when
   # bad-record-<unit> does, and absent when no-record-<unit> does, or
   # no-record-<stage>-<unit> after that stage. The record
-  # leaves pre-deploy out when no-pre-deploy-<unit> exists. in-scope-exit-<stage>
-  # and in-scope-exit-<stage>-<unit> hold the exit code of `record in-scope`.
+  # leaves pre-deploy out when no-pre-deploy-<unit> exists. scope-exit-<stage>
+  # and scope-exit-<stage>-<unit> hold the exit code of `record scope`.
   # The report writes record-report.<format> into --out. A check keeps a copy
   # of each file it gets as given/<stage>-<unit>/<file name>, because the step
   # removes its work files when it ends. With stop-<stage>-<unit>, the check
@@ -123,9 +123,9 @@ if [[ "$1 $2" == "record report" ]]; then
   [[ -e "${mark}" ]] && exit "$(cat "${mark}")"
   exit 0
 fi
-if [[ "$1 $2" == "record in-scope" ]]; then
+if [[ "$1 $2" == "record scope" ]]; then
   echo "::error::injected by the record"
-  for mark in "${MARKS}/in-scope-exit-${4#--stage=}" "${MARKS}/in-scope-exit-${4#--stage=}-${3##*/}"; do
+  for mark in "${MARKS}/scope-exit-${4#--stage=}" "${MARKS}/scope-exit-${4#--stage=}-${3##*/}"; do
     [[ ! -e "${mark}" ]] || exit "$(cat "${mark}")"
   done
   [[ -f "$3/car.json" ]] || exit 5
@@ -720,7 +720,7 @@ deploy() {
   touch "${MARKS}/no-pre-deploy-network"
   deploy
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope [^ ]*/network --stage=pre_deploy$" "${STUB_LOG}"
+  grep -q "^iltero record scope [^ ]*/network --stage=pre_deploy$" "${STUB_LOG}"
   ! grep -q -- "iac check --stage=pre_deploy .*--unit=network " "${STUB_LOG}" || false
   grep -q -- "iac check --stage=pre_deploy .*--unit=compute " "${STUB_LOG}"
   grep -q "terraform network apply" "${STUB_LOG}"
@@ -729,7 +729,7 @@ deploy() {
 }
 
 @test "in a linked project, the unit stops before the apply when the CLI cannot say whether its record requires pre-deploy" {
-  echo 9 > "${MARKS}/in-scope-exit-pre_deploy-network"
+  echo 9 > "${MARKS}/scope-exit-pre_deploy-network"
   deploy
   [ "${status}" -eq 9 ]
   ! grep -q "terraform compute" "${STUB_LOG}" || false
@@ -739,7 +739,7 @@ deploy() {
 }
 
 @test "in a linked project, any answer other than in or out of scope stops the unit before the apply with the CLI's code" {
-  echo 5 > "${MARKS}/in-scope-exit-pre_deploy-network"
+  echo 5 > "${MARKS}/scope-exit-pre_deploy-network"
   deploy
   [ "${status}" -eq 5 ]
   ! grep -q "terraform compute" "${STUB_LOG}" || false
@@ -804,7 +804,7 @@ deploy() {
   touch "${MARKS}/expects-post-verify-network"
   deploy
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope ${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out/units/network --stage=post_verify$" "${STUB_LOG}"
+  grep -q "^iltero record scope ${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out/units/network --stage=post_verify$" "${STUB_LOG}"
   commands_paused_around "The post_verify stage is in scope."
   commands_paused_around "::error::injected by the record"
 }
@@ -1000,7 +1000,7 @@ deploy() {
 }
 
 @test "a record that does not verify fails the step with the CLI's code" {
-  echo 9 > "${MARKS}/in-scope-exit-post_verify-compute"
+  echo 9 > "${MARKS}/scope-exit-post_verify-compute"
   touch "${MARKS}/expects-post-verify-network"
   deploy
   [ "${status}" -eq 9 ]
@@ -1010,7 +1010,7 @@ deploy() {
 }
 
 @test "any other answer than in or out of scope stops the step with the CLI's code" {
-  echo 2 > "${MARKS}/in-scope-exit-post_verify"
+  echo 2 > "${MARKS}/scope-exit-post_verify"
   deploy
   [ "${status}" -eq 2 ]
   grep -q "| network | passed | passed | applied | passed | record unreadable | verifies |" "${GITHUB_STEP_SUMMARY}"

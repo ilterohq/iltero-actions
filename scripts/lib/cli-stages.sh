@@ -4,7 +4,7 @@
 # unit's record requires a stage, used for both infrastructure as code (IaC)
 # changes and container images. Source this file after common.sh.
 
-# The exit code of `iltero record in-scope` and `iltero record verify` for a
+# The exit code of `iltero record scope` and `iltero record verify` for a
 # record that does not verify.
 readonly RECORD_DOES_NOT_VERIFY_STATUS=9
 
@@ -26,13 +26,13 @@ run_cli_logged() {
   return "${status}"
 }
 
-# The exit codes of `iltero record in-scope`: the stage is in the record's
+# The exit codes of `iltero record scope`: the stage is in the record's
 # scope, or out of it. Every other code is an error.
 readonly IN_SCOPE_STATUS=0
 readonly OUT_OF_SCOPE_STATUS=3
 # Prints "true" when STAGE is in the scope of the record of UNIT in OUT, and
 # "false" when it is not, as the CLI answers. Keeps the CLI's answer in
-# WORK/in-scope-STAGE.txt, and shows it on stderr with workflow commands
+# WORK/scope-STAGE.txt, and shows it on stderr with workflow commands
 # paused, so only "true" or "false" is printed on stdout. Exits with the CLI's
 # own code on any other answer.
 record_requires_stage() {
@@ -41,7 +41,7 @@ record_requires_stage() {
   local unit="$3"
   local stage="$4"
   local status=0
-  run_cli_logged "${work}/in-scope-${stage}.txt" record in-scope "${out}/units/${unit}" --stage="${stage}" >&2 \
+  run_cli_logged "${work}/scope-${stage}.txt" record scope "${out}/units/${unit}" --stage="${stage}" >&2 \
     || status=$?
   case "${status}" in
     "${IN_SCOPE_STATUS}") echo true ;;

@@ -382,7 +382,7 @@ cmd_run() {
         || write_report "${name}" "${out}/units/${name}" "${reports}" "${work}/report.txt" || report_missing=1
     else
       # With no record, the CLI's own output says why.
-      for stage in state-check plan in-scope-pre_deploy pre_deploy post_deploy in-scope-post_verify post_verify; do
+      for stage in state-check plan scope-pre_deploy pre_deploy post_deploy scope-post_verify post_verify; do
         [[ -f "${work}/${stage}.txt" ]] || continue
         append_details_block "${details}" "${name}: $(details_title "${stage}")" "${work}/${stage}.txt"
       done

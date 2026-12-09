@@ -7,11 +7,25 @@ load test_helper
 @test "running the CLI stops with its own error when the CLI is not installed" {
   export RUNNER_TEMP="${BATS_TEST_TMPDIR}/runner"
   mkdir -p "${RUNNER_TEMP}"
-  run bash -c 'source "$1/scripts/lib/common.sh"; source "$1/scripts/lib/cli-stages.sh"; run_cli_logged "$2" record in-scope x' _ "${REPO_ROOT}" "${BATS_TEST_TMPDIR}/answer.txt"
+  run bash -c 'source "$1/scripts/lib/common.sh"; source "$1/scripts/lib/cli-stages.sh"; run_cli_logged "$2" record scope x' _ "${REPO_ROOT}" "${BATS_TEST_TMPDIR}/answer.txt"
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"The Iltero CLI is not installed. Run the setup action first in this job."* ]]
   [[ "${output}" != *"command not found"* ]]
   [ ! -e "${BATS_TEST_TMPDIR}/answer.txt" ]
+}
+
+@test "the CLI's answer on whether a stage is required is kept under the name the summary titles" {
+  make_runner
+  local tools="${RUNNER_TEMP}/iltero-tools" work="${BATS_TEST_TMPDIR}/work"
+  mkdir -p "${tools}/venv/bin" "${work}"
+  printf '#!/bin/bash\necho "The pre_deploy stage is out of scope."\nexit 3\n' > "${tools}/venv/bin/iltero"
+  chmod +x "${tools}/venv/bin/iltero"
+  run bash -c 'source "$1/scripts/lib/common.sh"; source "$1/scripts/lib/cli-stages.sh"; source "$1/scripts/iac/lib/stages.sh"
+    record_requires_stage "$2" out network pre_deploy 2>/dev/null
+    for file in "$2"/*.txt; do step="${file##*/}"; details_title "${step%.txt}"; done' _ "${REPO_ROOT}" "${work}"
+  [ "${status}" -eq 0 ]
+  [ "${output}" == $'false\nis the pre-deploy stage required?' ]
+  grep -qx "The pre_deploy stage is out of scope." "${work}/scope-pre_deploy.txt"
 }
 
 # --- the record's summary ----------------------------------------------------

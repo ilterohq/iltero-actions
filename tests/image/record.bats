@@ -24,8 +24,8 @@ setup() {
   ln -s "$(command -v python3)" "${TOOLS}/venv/bin/python"
 
   # A stand-in for the CLI. MARKS/exit-check holds the image check's exit
-  # code. The check writes the unit's record. MARKS/in-scope-exit holds the
-  # exit code of `record in-scope`, 0 (in scope) when it is not there.
+  # code. The check writes the unit's record. MARKS/scope-exit holds the
+  # exit code of `record scope`, 0 (in scope) when it is not there.
   # MARKS/verify-exit holds the exit code of `record verify`, 0 when it is not
   # there.
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
@@ -36,9 +36,9 @@ case "$1 $2" in
     echo "{\"linked\": ${LINKED}}"
     exit 0
     ;;
-  "record in-scope")
+  "record scope")
     echo "::warning::scope <answer> for $3"
-    [[ ! -e "${MARKS}/in-scope-exit" ]] || exit "$(cat "${MARKS}/in-scope-exit")"
+    [[ ! -e "${MARKS}/scope-exit" ]] || exit "$(cat "${MARKS}/scope-exit")"
     exit 0
     ;;
   "record report")
@@ -523,17 +523,17 @@ run_post_verify() {
 }
 
 @test "a linked post_verify that the record leaves out reads not required in the summary" {
-  echo 3 > "${MARKS}/in-scope-exit"
+  echo 3 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 0 ]
-  grep -qx "iltero record in-scope ${DEPLOYMENTS}/units/root --stage=post_verify" "${STUB_LOG}"
-  [ "$(grep -E "^iltero (image check|record in-scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord in-scope' ]
+  grep -qx "iltero record scope ${DEPLOYMENTS}/units/root --stage=post_verify" "${STUB_LOG}"
+  [ "$(grep -E "^iltero (image check|record scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord scope' ]
   grep -q "^Result: not required\.$" "${GITHUB_STEP_SUMMARY}"
   grep -qx "### Summary of <root>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the CLI's answer to whether the record requires post_verify is shown with workflow commands paused" {
-  echo 3 > "${MARKS}/in-scope-exit"
+  echo 3 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 0 ]
   commands_paused_around "::warning::scope <answer> for ${DEPLOYMENTS}/units/root"
@@ -542,7 +542,7 @@ run_post_verify() {
 @test "a linked post_verify that the record requires reads passed in the summary" {
   run_post_verify
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope " "${STUB_LOG}"
+  grep -q "^iltero record scope " "${STUB_LOG}"
   grep -q "^Result: passed\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
@@ -550,12 +550,12 @@ run_post_verify() {
   echo 2 > "${MARKS}/exit-check"
   run_post_verify
   [ "${status}" -eq 2 ]
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
   grep -q "^Result: failed\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a linked post_verify that passed fails when the CLI then says the record does not verify" {
-  echo 9 > "${MARKS}/in-scope-exit"
+  echo 9 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 9 ]
   [[ "${output}" == *"The CLI could not say whether the record of unit 'root' requires the post-verify stage."* ]]
@@ -563,7 +563,7 @@ run_post_verify() {
 }
 
 @test "a linked post_verify that passed fails when the CLI then cannot read the record" {
-  echo 5 > "${MARKS}/in-scope-exit"
+  echo 5 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 5 ]
   grep -q "^Result: record unreadable\.$" "${GITHUB_STEP_SUMMARY}"
@@ -572,7 +572,7 @@ run_post_verify() {
 @test "a post_verify in a project not linked to the server does not ask whether the record requires the stage" {
   LINKED=false APPLICATION="" run_post_verify
   [ "${status}" -eq 0 ]
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
   grep -q "^Result: passed\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
@@ -582,7 +582,7 @@ run_post_verify() {
     IMAGE="${DEPLOYED}" ENVIRONMENT=production run "${RECORD}" run "${stage}"
     [ "${status}" -eq 0 ]
   done
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
 }
 
 @test "every deployment stage needs the environment" {

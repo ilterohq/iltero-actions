@@ -306,7 +306,7 @@ cmd_run() {
       || write_report "${UNIT}" "${out}/units/${UNIT}" "${reports}" "${work}/report.txt" || report_missing=1
   else
     # With no record, the CLI's own output says why.
-    for step in state-check "${STAGE}" "in-scope-${STAGE}"; do
+    for step in state-check "${STAGE}" "scope-${STAGE}"; do
       [[ -f "${work}/${step}.txt" ]] || continue
       append_details_block "${details}" "${UNIT}: $(details_title "${step}")" "${work}/${step}.txt"
     done
