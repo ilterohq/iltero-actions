@@ -119,9 +119,16 @@ TERRAFORM_CHECKSUMS="${REPO_ROOT}/scripts/iac/tools/terraform/checksums.sha256"
   done
 }
 
-@test "no script reads the CLI's records or contract package itself" {
-  run bash -c "cd '${REPO_ROOT}' && grep -rnE 'iltero_schemas|expected_stages|json\.load\(record' --include='*.sh' --include=action.yml scripts action.yml */action.yml"
-  [ "${status}" -eq 1 ] || { echo "${output}"; false; }
+@test "no script that an action runs reads the CLI's records or contract package itself" {
+  # The one line allowed is in release-check.sh, which runs only in this
+  # repository's Release workflow. The test below keeps it out of the actions.
+  run bash -c "cd '${REPO_ROOT}' && grep -rE 'iltero_schemas|expected_stages|json\.load\(record' --include='*.sh' --include=action.yml scripts action.yml */action.yml"
+  [ "${output}" = 'scripts/release-check.sh:readonly OPA_PIN_FILE="src/iltero_schemas/opa/PIN.json"' ] || { echo "${output}"; false; }
+}
+
+@test "no action runs the release check" {
+  run bash -c "cd '${REPO_ROOT}' && grep -rnI 'release-check' --exclude-dir=__pycache__ scripts action.yml */action.yml | grep -v '^scripts/release-check.sh:'"
+  [ "${status}" -eq 1 ] && [ -z "${output}" ] || { echo "${output}"; false; }
 }
 
 @test "no tracked file holds a NUL byte" {

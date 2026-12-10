@@ -134,7 +134,10 @@ The workflow publishes nothing until every step passes:
 
 1. It checks that the run is on `main`, that the version has the form `vX.Y.Z`, that no tag for that version exists,
    that `CHANGELOG.md` has a section for it, and that the Iltero CLI and schemas commits pinned in
-   `pins/cli-sources.txt` are on the `main` branch of their repositories.
+   `pins/cli-sources.txt` are on the `main` branch of their repositories. It also checks that the version of Open
+   Policy Agent (OPA), the tool that evaluates policies, has been public for at least 14 days. To release sooner, for
+   example to ship a security fix, add `-f skip_opa_waiting_period=true` to the command above. The run then shows a
+   warning that the wait was skipped.
 2. It runs CI on the commit being released.
 3. It creates the version's tag at that commit, then the GitHub release on that tag, with the version's
    `CHANGELOG.md` section as its notes. A version with a suffix, such as `v0.3.0-rc.1`, is published as a pre-release.
