@@ -21,10 +21,12 @@ setup() {
 
   # A stand-in for the CLI. `record build` makes the unit's bundle unless
   # MARKS/exit-build-<unit> gives its exit code or MARKS/no-bundle-<unit>
-  # exists; `record verify` exits with
-  # MARKS/exit-verify-<unit> or 0; `record report` writes record-report.<format>
-  # into --out and exits with MARKS/exit-report-<unit> or 0, or exits 5
-  # without writing when MARKS/no-report-<unit> exists. With
+  # exists; `record verify` exits with MARKS/exit-verify-<unit> or 0;
+  # `record report --summary` exits 9 without writing when
+  # MARKS/no-summary-<unit> exists, and exits 5 after writing part of a summary
+  # when MARKS/part-summary-<unit> exists; `record report` writes
+  # record-report.<format> into --out and exits with MARKS/exit-report-<unit>
+  # or 0, or exits 5 without writing when MARKS/no-report-<unit> exists. With
   # MARKS/no-markdown-<unit>, it writes only the HTML page.
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
 #!/bin/bash
@@ -39,6 +41,13 @@ if [[ "$1 $2" == "record build" ]]; then
   [[ ! -e "${MARKS}/exit-build-${unit}" ]] || exit "$(cat "${MARKS}/exit-build-${unit}")"
   [[ -e "${MARKS}/no-bundle-${unit}" ]] || mkdir -p "${3#--out=}/units/${unit}/car-0001"
   echo "built <${unit}>"
+  exit 0
+fi
+if [[ "$1 $2 $4" == "record report --summary" ]]; then
+  unit="${3##*/units/}"
+  [[ ! -e "${MARKS}/no-summary-${unit%%/*}" ]] || exit 9
+  [[ ! -e "${MARKS}/part-summary-${unit%%/*}" ]] || { echo "### Summary of"; exit 5; }
+  echo "### Summary of <${unit}>"
   exit 0
 fi
 if [[ "$1 $2" == "record report" ]]; then
@@ -229,14 +238,51 @@ STUB
   commands_paused_around "built <network>"
 }
 
-@test "the summary shows the CLI's output with HTML escaped" {
+@test "the summary shows each bundle's summary as the CLI wrote it, in place of the CLI's output" {
+  run "${VERIFY}" run "${OUT}"
+  [ "${status}" -eq 0 ]
+  grep -q "^iltero record report ${OUT}/units/network/car-0001/ --summary " "${STUB_LOG}"
+  grep -qx "### Summary of <network/car-0001/>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <compute/car-0001/>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "built &lt;network&gt;" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a verify that fails for another reason than a record that does not verify also shows its output" {
+  echo 5 > "${MARKS}/exit-verify-network"
+  echo 9 > "${MARKS}/exit-verify-compute"
+  run "${VERIFY}" run "${OUT}"
+  grep -q "<summary>network: verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "<summary>compute: verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a record that does not verify and has no summary shows the verify's output" {
+  echo 9 > "${MARKS}/exit-verify-network"
+  touch "${MARKS}/no-summary-network"
+  run "${VERIFY}" run "${OUT}"
+  [ "${status}" -eq 9 ]
+  grep -q "<summary>network: verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -q "The CLI wrote no summary of the record of unit network." "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a record that does not verify and has only part of a summary shows the verify's output" {
+  echo 9 > "${MARKS}/exit-verify-network"
+  touch "${MARKS}/part-summary-network"
+  run "${VERIFY}" run "${OUT}"
+  [ "${status}" -eq 9 ]
+  grep -q "<summary>network: verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -q "The CLI wrote no summary of the record of unit network." "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a unit whose bundle was not verified shows the CLI's output with HTML escaped, and no summary" {
+  touch "${MARKS}/no-bundle-network"
   run "${VERIFY}" run "${OUT}"
   grep -q "built &lt;network&gt;" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report ${OUT}/units/network" "${STUB_LOG}" || false
 }
 
 # --- report ------------------------------------------------------------------
 
-@test "each unit's bundle gets a report, as an HTML page for the artifact and in the summary" {
+@test "each unit's bundle gets a report, as an HTML page and Markdown for the artifact, and not in the summary" {
   run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
   local reports="${RUNNER_TEMP}/iltero-verify/production/${STACK_FOLDER}/reports"
@@ -244,8 +290,8 @@ STUB
   grep -q "^iltero record report ${OUT}/units/network/car-0001/ --format=html --out=${reports}/network " "${STUB_LOG}"
   grep -q "^iltero record report ${OUT}/units/compute/car-0001/ --format=markdown --out=${reports}/compute " "${STUB_LOG}"
   [ -f "${reports}/network/record-report.html" ]
-  grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}"
+  [ -f "${reports}/compute/record-report.md" ]
+  ! grep -q "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}" || false
   commands_paused_around "report written for network"
 }
 
@@ -259,7 +305,7 @@ STUB
 @test "with report false, verify writes no report" {
   WRITE_REPORT=false run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
-  ! grep -q "record report" "${STUB_LOG}" || false
+  ! grep -q "record report .*--format=" "${STUB_LOG}" || false
   ! grep -q "^report-directory=" "${GITHUB_OUTPUT}" || false
 }
 
@@ -400,7 +446,7 @@ STUB
   [ -n "$(ls "${first}")" ]
 }
 
-@test "the run statement the step names is passed, as an absolute path, to each unit's verify and report" {
+@test "the run statement the step names is passed, as an absolute path, to each unit's verify, summary and report" {
   echo '{}' > statement.json
   RUN_STATEMENT=statement.json run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
@@ -408,6 +454,7 @@ STUB
   for unit in network compute; do
     grep -q "^iltero record verify ${OUT}/units/${unit}/car-0001/ --statement=${STACK}/statement.json " "${STUB_LOG}"
     [ "$(grep -c "^iltero record report ${OUT}/units/${unit}/car-0001/ --format=[a-z]* --out=[^ ]* --statement=${STACK}/statement.json " "${STUB_LOG}")" -eq 2 ]
+    grep -q "^iltero record report ${OUT}/units/${unit}/car-0001/ --summary --statement=${STACK}/statement.json " "${STUB_LOG}"
   done
 }
 
@@ -424,13 +471,7 @@ STUB
   ! grep -q "^iltero record" "${STUB_LOG}" || false
 }
 
-@test "the operator trust file the step names reaches every CLI call, and no operator trust file reaches the CLI without the input" {
-  echo '{}' > operator.json
-  OPERATOR_TRUST_FILE=operator.json run "${VERIFY}" run "${OUT}"
-  [ "${status}" -eq 0 ]
-  [ "$(grep -c "^iltero record" "${STUB_LOG}")" -gt 0 ]
-  [ "$(grep -c "^iltero record" "${STUB_LOG}")" -eq "$(grep -c "^iltero record.* OPERATOR=${STACK}/operator.json$" "${STUB_LOG}")" ]
-  : > "${STUB_LOG}"
+@test "no CLI call gets an operator trust file, even one the job set" {
   ILTERO_OPERATOR_TRUST_FILE=/elsewhere.json run "${VERIFY}" run "${OUT}"
   [ "${status}" -eq 0 ]
   [ "$(grep -c "^iltero record" "${STUB_LOG}")" -gt 0 ]

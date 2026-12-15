@@ -71,8 +71,8 @@ STUB
   # post-verify when expects-post-verify-<unit> exists and is unreadable when
   # bad-record-<unit> does, and absent when no-record-<unit> does, or
   # no-record-<stage>-<unit> after that stage. The record
-  # leaves pre-deploy out when no-pre-deploy-<unit> exists. in-scope-exit-<stage>
-  # and in-scope-exit-<stage>-<unit> hold the exit code of `record in-scope`.
+  # leaves pre-deploy out when no-pre-deploy-<unit> exists. scope-exit-<stage>
+  # and scope-exit-<stage>-<unit> hold the exit code of `record scope`.
   # The report writes record-report.<format> into --out. A check keeps a copy
   # of each file it gets as given/<stage>-<unit>/<file name>, because the step
   # removes its work files when it ends. With stop-<stage>-<unit>, the check
@@ -82,6 +82,7 @@ STUB
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
 #!/bin/bash
 echo "iltero $*" >> "${STUB_LOG}"
+[[ -z "${ILTERO_OPERATOR_TRUST_FILE+set}" ]] || echo "operator trust file reached the CLI" >> "${STUB_LOG}"
 if [[ "$1 $2" == "scanners install" ]]; then
   echo "scanners install ILTERO_CACHE_DIR=${ILTERO_CACHE_DIR}" >> "${STUB_LOG}"
   echo "Trivy <installed>"
@@ -96,6 +97,21 @@ if [[ "$1 $2" == "state check" ]]; then
   [[ -e "${mark}" ]] && exit "$(cat "${mark}")"
   exit 0
 fi
+if [[ "$1 $2" == "record verify" ]]; then
+  # exit-verify-<unit> holds the exit code of every verify of the unit, and
+  # exit-verify-<unit>-<n> the code of its n-th verify only.
+  unit="${3##*/units/}"
+  echo x >> "${MARKS}/verify-calls-${unit}"
+  echo "record <verified> ${unit}"
+  for mark in "${MARKS}/exit-verify-${unit}" "${MARKS}/exit-verify-${unit}-$(wc -l < "${MARKS}/verify-calls-${unit}")"; do
+    [[ ! -e "${mark}" ]] || exit "$(cat "${mark}")"
+  done
+  exit 0
+fi
+if [[ "$1 $2 $4" == "record report --summary" ]]; then
+  echo "### Summary of <${3##*/units/}>"
+  exit 0
+fi
 if [[ "$1 $2" == "record report" ]]; then
   unit="$(basename "$3")" format="${4#--format=}" dir="${5#--out=}"
   [[ "${format}" == markdown ]] && extension=md || extension="${format}"
@@ -107,9 +123,9 @@ if [[ "$1 $2" == "record report" ]]; then
   [[ -e "${mark}" ]] && exit "$(cat "${mark}")"
   exit 0
 fi
-if [[ "$1 $2" == "record in-scope" ]]; then
+if [[ "$1 $2" == "record scope" ]]; then
   echo "::error::injected by the record"
-  for mark in "${MARKS}/in-scope-exit-${4#--stage=}" "${MARKS}/in-scope-exit-${4#--stage=}-${3##*/}"; do
+  for mark in "${MARKS}/scope-exit-${4#--stage=}" "${MARKS}/scope-exit-${4#--stage=}-${3##*/}"; do
     [[ ! -e "${mark}" ]] || exit "$(cat "${mark}")"
   done
   [[ -f "$3/car.json" ]] || exit 5
@@ -299,7 +315,7 @@ deploy() {
   LINKED=false deploy
   [ "${status}" -eq 1 ]
   grep -q "| network | passed | required, needs the server | not run | not run |" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: is the pre-deploy stage required?</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
   [[ "${output}" == *"::error::The record of unit 'network' requires the pre-deploy stage, which only a project linked to the server can run."* ]]
   [[ "${output}" != *"out_of_scope"* ]]
   ! grep -q -- "iac check --stage=pre_deploy" "${STUB_LOG}" || false
@@ -704,7 +720,7 @@ deploy() {
   touch "${MARKS}/no-pre-deploy-network"
   deploy
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope [^ ]*/network --stage=pre_deploy$" "${STUB_LOG}"
+  grep -q "^iltero record scope [^ ]*/network --stage=pre_deploy$" "${STUB_LOG}"
   ! grep -q -- "iac check --stage=pre_deploy .*--unit=network " "${STUB_LOG}" || false
   grep -q -- "iac check --stage=pre_deploy .*--unit=compute " "${STUB_LOG}"
   grep -q "terraform network apply" "${STUB_LOG}"
@@ -713,7 +729,7 @@ deploy() {
 }
 
 @test "in a linked project, the unit stops before the apply when the CLI cannot say whether its record requires pre-deploy" {
-  echo 9 > "${MARKS}/in-scope-exit-pre_deploy-network"
+  echo 9 > "${MARKS}/scope-exit-pre_deploy-network"
   deploy
   [ "${status}" -eq 9 ]
   ! grep -q "terraform compute" "${STUB_LOG}" || false
@@ -723,7 +739,7 @@ deploy() {
 }
 
 @test "in a linked project, any answer other than in or out of scope stops the unit before the apply with the CLI's code" {
-  echo 5 > "${MARKS}/in-scope-exit-pre_deploy-network"
+  echo 5 > "${MARKS}/scope-exit-pre_deploy-network"
   deploy
   [ "${status}" -eq 5 ]
   ! grep -q "terraform compute" "${STUB_LOG}" || false
@@ -755,7 +771,7 @@ deploy() {
   [[ "${output}" == *"Terraform could not read the state of unit 'network' after the apply."* ]]
   grep -q "iltero iac check --stage=post_deploy .*--apply-log=.*/apply.ndjson --state-unreadable --unit=network" "${STUB_LOG}"
   ! grep -q "iac check --stage=post_deploy .*--state=" "${STUB_LOG}" || false
-  grep -qx "| network | passed | passed | applied | failed without the state file | not required |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | failed without the state file | not required | verifies |" "${GITHUB_STEP_SUMMARY}"
   ! grep -q "terraform compute" "${STUB_LOG}" || false
 }
 
@@ -763,7 +779,7 @@ deploy() {
   touch "${MARKS}/fail-state-network" "${MARKS}/state-unreadable-passes"
   deploy
   [ "${status}" -eq 0 ]
-  grep -qx "| network | passed | passed | applied | passed without the state file | not required |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | passed without the state file | not required | verifies |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a unit whose record requires post-verify but whose state could not be read fails the step and is not read back" {
@@ -771,7 +787,7 @@ deploy() {
   deploy
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"::error::Unit 'network' requires the post-verify stage, but its state could not be read after the apply."* ]]
-  grep -qx "| network | passed | passed | applied | passed without the state file | not run: state unreadable |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | passed without the state file | not run: state unreadable | verifies |" "${GITHUB_STEP_SUMMARY}"
   ! grep -q "terraform network plan .*-refresh-only" "${STUB_LOG}" || false
   ! grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}" || false
 }
@@ -781,23 +797,22 @@ deploy() {
   echo 4 > "${MARKS}/fail-apply-network"
   deploy
   [ "${status}" -eq 4 ]
-  grep -qx "| network | passed | passed | apply failed | failed without the state file | not required |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | apply failed | failed without the state file | not required | verifies |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the CLI is asked whether a record expects post-verify, and its answer is kept and shown paused" {
   touch "${MARKS}/expects-post-verify-network"
   deploy
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope ${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out/units/network --stage=post_verify$" "${STUB_LOG}"
-  grep -qx "The post_verify stage is in scope." "${GITHUB_STEP_SUMMARY}"
+  grep -q "^iltero record scope ${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out/units/network --stage=post_verify$" "${STUB_LOG}"
+  commands_paused_around "The post_verify stage is in scope."
   commands_paused_around "::error::injected by the record"
-  grep -q "<summary>network: is the post-verify stage required?</summary>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the summary lists the units after a failed unit as not run" {
   echo 9 > "${MARKS}/exit-post_deploy-network"
   deploy
-  grep -qx "| compute | not run | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| compute | not run | not run | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a unit whose post-deploy check failed with the state file is still verified, and the deploy's code decides" {
@@ -807,16 +822,16 @@ deploy() {
   [ "${status}" -eq 9 ]
   grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}"
   grep -q "iac check --stage=post_verify .*--unit=compute" "${STUB_LOG}"
-  grep -qx "| network | passed | passed | applied | passed | passed |" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "| compute | passed | passed | applied | failed | passed |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | passed | passed | verifies |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| compute | passed | passed | applied | failed | passed | verifies |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a registry token that cannot be minted stops the unit, and the summary is still written" {
   MINT_FAILS=1 REGISTRY_HOST="registry.iltero-test.io" deploy
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"Could not get an identity token for the registry."* ]]
-  grep -qx "| network | could not get registry token | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "| compute | not run | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | could not get registry token | not run | not run | not run | not run | none |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| compute | not run | not run | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
   ! grep -q "^terraform " "${STUB_LOG}" || false
 }
 
@@ -904,7 +919,6 @@ deploy() {
   [ "$(cat "${readings}/second.json")" = '{}' ]
   [ "$(output_value readings-directory)" = "${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/readings" ]
   grep -q "| network | passed | passed | applied | passed | passed |" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: post-verify</summary>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "post-verify gets the same state file that post-deploy got, unchanged by the readings" {
@@ -941,8 +955,8 @@ deploy() {
   grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}"
   ! grep -q "terraform compute plan .*-refresh-only" "${STUB_LOG}" || false
   ! grep -q "iac check --stage=post_verify .*--unit=compute" "${STUB_LOG}" || false
-  grep -qx "| network | passed | passed | applied | passed | passed |" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "| compute | failed | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | passed | passed | verifies |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| compute | failed | not run | not run | not run | not run | verifies |" "${GITHUB_STEP_SUMMARY}"
   [[ "${output}" == *"::error::The deploy stopped at unit 'compute'."* ]]
 }
 
@@ -952,9 +966,9 @@ deploy() {
   echo 7 > "${MARKS}/exit-post_verify-network"
   deploy
   [ "${status}" -eq 1 ]
-  [[ "${output}" == *"::error::The post-verify stage failed for one or more units. See the job summary."* ]]
+  [[ "${output}" == *"::error::The post-verify stage, or the record check after it, failed for one or more units. See the job summary."* ]]
   [[ "${output}" == *"::error::The deploy stopped at unit 'compute'."* ]]
-  grep -qx "| network | passed | passed | applied | passed | failed |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | passed | failed | verifies |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a failed post-verify check fails the step with the CLI's code, after every unit is verified" {
@@ -963,7 +977,7 @@ deploy() {
   deploy
   [ "${status}" -eq 1 ]
   grep -q "stage=post_verify.*--unit=compute" "${STUB_LOG}"
-  [[ "${output}" == *"::error::The post-verify stage failed for one or more units. See the job summary."* ]]
+  [[ "${output}" == *"::error::The post-verify stage, or the record check after it, failed for one or more units. See the job summary."* ]]
   grep -q "| network | passed | passed | applied | passed | failed |" "${GITHUB_STEP_SUMMARY}"
   grep -q "| compute | passed | passed | applied | passed | passed |" "${GITHUB_STEP_SUMMARY}"
 }
@@ -986,7 +1000,7 @@ deploy() {
 }
 
 @test "a record that does not verify fails the step with the CLI's code" {
-  echo 9 > "${MARKS}/in-scope-exit-post_verify-compute"
+  echo 9 > "${MARKS}/scope-exit-post_verify-compute"
   touch "${MARKS}/expects-post-verify-network"
   deploy
   [ "${status}" -eq 9 ]
@@ -996,10 +1010,10 @@ deploy() {
 }
 
 @test "any other answer than in or out of scope stops the step with the CLI's code" {
-  echo 2 > "${MARKS}/in-scope-exit-post_verify"
+  echo 2 > "${MARKS}/scope-exit-post_verify"
   deploy
   [ "${status}" -eq 2 ]
-  grep -q "| network | passed | passed | applied | passed | record unreadable |" "${GITHUB_STEP_SUMMARY}"
+  grep -q "| network | passed | passed | applied | passed | record unreadable | verifies |" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a failed second reading fails the step, is not kept, and the unit gets no post-verify check" {
@@ -1034,7 +1048,7 @@ deploy() {
   touch "${MARKS}/expects-post-verify-network" "${MARKS}/no-record-post_deploy-network"
   deploy
   [ "${status}" -eq 5 ]
-  grep -qx "| network | passed | passed | applied | passed | record unreadable |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| network | passed | passed | applied | passed | record unreadable | none |" "${GITHUB_STEP_SUMMARY}"
   ! grep -q "iac check --stage=post_verify .*--unit=network" "${STUB_LOG}" || false
 }
 
@@ -1077,16 +1091,24 @@ deploy() {
   [ -n "$(find "${readings}/network/first.json" -perm 600)" ]
 }
 
-@test "the summary names each stage's output in words" {
+@test "the summary shows each unit's record summary as the CLI wrote it, after the table, in place of the CLI's output" {
   deploy
-  grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: pre-deploy</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>network: post-deploy</summary>" "${GITHUB_STEP_SUMMARY}"
+  [ "${status}" -eq 0 ]
+  local out="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out"
+  grep -qx "iltero record report ${out}/units/network --summary" "${STUB_LOG}"
+  [ "$(grep -n '^### Summary of <' "${GITHUB_STEP_SUMMARY}" | cut -d: -f2)" = $'### Summary of <network>\n### Summary of <compute>' ]
+  [ "$(grep -n '^| compute |' "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" -lt "$(grep -n '^### Summary of <network>' "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" ]
+  ! grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}" || false
+  ! grep -q "plan &lt;checked&gt; for network" "${GITHUB_STEP_SUMMARY}" || false
 }
 
-@test "the summary shows the CLI's output with HTML escaped" {
+@test "a unit with no record shows each stage's output in words, with HTML escaped" {
+  echo 3 > "${MARKS}/exit-plan-network"
+  touch "${MARKS}/no-record-network"
   deploy
+  grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}"
   grep -q "plan &lt;checked&gt; for network" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report .*network --summary" "${STUB_LOG}" || false
 }
 
 @test "a re-run names its records artifact after its own attempt" {
@@ -1206,7 +1228,7 @@ deploy() {
 
 # --- report ------------------------------------------------------------------
 
-@test "each unit's record gets a report, as an HTML page for the artifact and in the summary" {
+@test "each unit's record gets a report, as an HTML page and Markdown for the artifact, and not in the summary" {
   deploy
   [ "${status}" -eq 0 ]
   local reports="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/reports" out="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out"
@@ -1214,14 +1236,14 @@ deploy() {
   grep -qx "iltero record report ${out}/units/network --format=html --out=${reports}/network" "${STUB_LOG}"
   grep -qx "iltero record report ${out}/units/compute --format=markdown --out=${reports}/compute" "${STUB_LOG}"
   [ -f "${reports}/network/record-report.html" ]
-  grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -qx "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}"
+  [ -f "${reports}/compute/record-report.md" ]
+  ! grep -q "report <markdown> of compute" "${GITHUB_STEP_SUMMARY}" || false
 }
 
 @test "with report false, no report is written" {
   WRITE_REPORT=false deploy
   [ "${status}" -eq 0 ]
-  ! grep -q "record report" "${STUB_LOG}" || false
+  ! grep -q "record report .*--format=" "${STUB_LOG}" || false
   ! grep -q "^report-directory=" "${GITHUB_OUTPUT}" || false
 }
 
@@ -1258,16 +1280,6 @@ deploy() {
   echo 9 > "${MARKS}/exit-report-network"
   deploy
   [ "${status}" -eq 3 ]
-}
-
-@test "a report too long for the job summary points to the artifact instead" {
-  local big="${BATS_TEST_TMPDIR}/big"
-  head -c 800001 /dev/zero | tr '\0' 'x' > "${big}"
-  sed -i.bak "s|echo \"report <\${format}> of \${unit}\" > |cat '${big}' > |" "${TOOLS}/venv/bin/iltero"
-  deploy
-  [ "${status}" -eq 0 ]
-  grep -qx "The report of unit network is too long for the job summary. It is in the report artifact." "${GITHUB_STEP_SUMMARY}"
-  ! grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}" || false
 }
 
 @test "a report the CLI does not write fails the step after every unit deploys, and no earlier report stays" {
@@ -1347,9 +1359,64 @@ deploy() {
   [ ! -s "${GITHUB_OUTPUT}" ]
 }
 
-@test "an operator-trust-file input that names no file stops the deploy before Terraform or the CLI's check runs" {
-  OPERATOR_TRUST_FILE=missing.json deploy
-  [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The operator-trust-file input names no file: 'missing.json'."* ]]
-  ! grep -qE "^(terraform|iltero iac)" "${STUB_LOG}" || false
+@test "no CLI call in the deploy gets an operator trust file, even one the job set" {
+  ILTERO_OPERATOR_TRUST_FILE=/elsewhere/operator.json deploy
+  [ "${status}" -eq 0 ]
+  grep -q "^iltero iac check" "${STUB_LOG}"
+  ! grep -q "operator trust file reached the CLI" "${STUB_LOG}" || false
+}
+
+# --- verifying the record ----------------------------------------------------
+
+@test "each unit's record is verified after its stages, and again after its post-verify stage" {
+  touch "${MARKS}/expects-post-verify-network"
+  deploy
+  [ "${status}" -eq 0 ]
+  local out="${RUNNER_TEMP}/iltero-deploy/production/${STACK_FOLDER}/out"
+  [ "$(grep -c "^iltero record verify ${out}/units/network$" "${STUB_LOG}")" -eq 2 ]
+  [ "$(grep -c "^iltero record verify ${out}/units/compute$" "${STUB_LOG}")" -eq 1 ]
+  grep -qx "| network | passed | passed | applied | passed | passed | verifies |" "${GITHUB_STEP_SUMMARY}"
+  commands_paused_around "record <verified> network"
+}
+
+@test "a record that does not verify stops the deploy at its unit, says the change stays applied, and shows the CLI's output" {
+  echo 9 > "${MARKS}/exit-verify-network"
+  deploy
+  [ "${status}" -eq 9 ]
+  grep -qx "| network | passed | passed | applied | passed | not required | record does not verify |" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "| compute | not run | not run | not run | not run | not run | not run |" "${GITHUB_STEP_SUMMARY}"
+  [[ "${output}" == *"::error::The CLI could not verify the record of unit 'network'. Any change the deploy applied to the unit stays applied."* ]]
+  [[ "${output}" == *"::error::The deploy stopped at unit 'network'."* ]]
+  grep -q "<summary>network: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "terraform compute" "${STUB_LOG}" || false
+}
+
+@test "a record the CLI cannot read fails the deploy with the CLI's code" {
+  echo 5 > "${MARKS}/exit-verify-network"
+  deploy
+  [ "${status}" -eq 5 ]
+  grep -q "| network | .* | record unreadable |$" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a record that does not verify after its post-verify stage fails the step" {
+  touch "${MARKS}/expects-post-verify-network"
+  echo 9 > "${MARKS}/exit-verify-network-2"
+  deploy
+  [ "${status}" -eq 9 ]
+  grep -qx "| network | passed | passed | applied | passed | passed | record does not verify |" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a unit with no record has none to verify" {
+  touch "${MARKS}/no-record-network"
+  deploy
+  ! grep -q "^iltero record verify .*/units/network$" "${STUB_LOG}" || false
+  grep -q "^| network | .* | none |$" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a failed stage whose record does not verify ends the deploy with the record check's code" {
+  echo 3 > "${MARKS}/exit-plan-network"
+  echo 9 > "${MARKS}/exit-verify-network"
+  deploy
+  [ "${status}" -eq 9 ]
+  grep -q "^| network | failed | .* | record does not verify |$" "${GITHUB_STEP_SUMMARY}"
 }

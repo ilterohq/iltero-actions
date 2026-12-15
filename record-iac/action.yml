@@ -17,9 +17,11 @@ inputs:
       recorded pre_deploy. At pre_deploy, record-iac stops when records-directory holds no record of the unit. In a
       project not linked to Iltero Platform, it then asks the CLI whether the unit's record from plan requires the
       stage. When the record does not require it, record-iac checks nothing and reports not required. In a linked
-      project, when the check at pre_deploy or post_verify passes, record-iac asks the CLI whether the unit's record
-      requires the stage, and reports not required when it does not. On pull_request events, record-iac records only
-      plan, and checks it locally. record-iac refuses pull request review events.
+      project, when the pre_deploy step gives no plan input, record-iac first asks the CLI whether the unit's record
+      requires the stage, and stops when it does. In a linked project, when the check at pre_deploy or post_verify
+      passes, record-iac asks the CLI whether the unit's record requires the stage, and reports not required when it
+      does not. On pull_request events, record-iac records only plan, and checks it locally. record-iac refuses pull
+      request review events.
     required: true
   environment:
     description: The environment the change deploys to.
@@ -33,32 +35,32 @@ inputs:
     default: "."
   plan:
     description: >-
-      The saved plan as JSON, from `terraform show -json`. Required at plan and post_deploy. Optional at pre_deploy in
-      a project linked to Iltero Platform. There it names the plan rendered from the file in saved-plan. The CLI
-      refuses a plan other than the one the plan stage checked. A job that applies a plan made in an earlier job must
-      give plan, saved-plan and replan. Leave it empty at post_verify, and at pre_deploy in a project not linked to
-      Iltero Platform.
+      The saved plan as JSON, from `terraform show -json`. Required at plan and post_deploy. In a project linked to
+      Iltero Platform, also required at pre_deploy when the unit's record from the plan stage requires that stage. There
+      it names the plan rendered from the saved plan file this job will apply. The CLI refuses a plan other than the one
+      the plan stage checked. Leave it empty at post_verify, and at pre_deploy in a project not linked to Iltero
+      Platform.
     required: false
     default: ""
   saved-plan:
     description: >-
       The saved plan file, from `terraform plan -out`. Required at plan and post_deploy. Optional at pre_deploy in a
-      project linked to Iltero Platform. There it names the saved plan file this job will apply, and plan names the
-      plan rendered from it. The CLI refuses a file other than the one the plan stage checked. A job that applies a
-      plan made in an earlier job must give plan, saved-plan and replan. Leave it empty at post_verify, and at
-      pre_deploy in a project not linked to Iltero Platform.
+      project linked to Iltero Platform. There it names the saved plan file this job will apply, and plan names the plan
+      rendered from it. The CLI refuses a file other than the one the plan stage checked. A job that applies a plan made
+      in an earlier job must give it. So must a re-run of a job that plans and applies, so give it in every run. Leave
+      it empty at post_verify, and at pre_deploy in a project not linked to Iltero Platform.
     required: false
     default: ""
   replan:
     description: >-
-      Only at pre_deploy, in a project linked to Iltero Platform. A new plan as JSON, made in the job that applies,
-      just before pre_deploy: run `terraform plan -out=FILE` with the same configuration and variables as the plan,
-      then `terraform show -json FILE`. Terraform dates a plan to the second, and the CLI refuses a new plan that is
-      not newer than the checked plan, or that was made after pre_deploy started. So start the new plan at least one
-      second after the plan finished. Keep both files in the runner's temporary directory, apart from the saved plan,
-      and never apply them. The CLI compares the new plan with the checked plan and records only the result. A job
-      that applies a plan made in an earlier job must give it, with plan and saved-plan. replan needs plan. Leave it
-      empty at the other stages, and at pre_deploy in a project not linked to Iltero Platform.
+      Only at pre_deploy, in a project linked to Iltero Platform. A new plan as JSON, made in the job that applies, just
+      before pre_deploy: run `terraform plan -out=FILE` with the same configuration and variables as the plan, then
+      `terraform show -json FILE`. Terraform dates a plan to the second, and the CLI refuses a new plan that is not
+      newer than the checked plan, or that was made after pre_deploy started. So start the new plan at least one second
+      after the plan finished. Keep both files in the runner's temporary directory, apart from the saved plan, and never
+      apply them. The CLI compares the new plan with the checked plan and records only the result. A job that applies a
+      plan made in an earlier job must give it. So must a re-run of a job that plans and applies, so give it in every
+      run. Leave it empty at the other stages, and at pre_deploy in a project not linked to Iltero Platform.
     required: false
     default: ""
   scanner-reports:
@@ -109,21 +111,21 @@ inputs:
     default: ""
   records-directory:
     description: >-
-      Where the CLI keeps the records. When it is empty, the action uses a directory of its own for each environment
-      and project-directory, under the runner's temporary directory. Every stage of the stack in that environment uses
-      it, so give every stage the same project-directory. A relative path is relative to project-directory. pre_deploy
-      reads the plan stage's record from it, and the step stops when it holds no record of the unit. When pre_deploy
-      runs in a different job from plan, download the plan job's records artifact and pass its directory here. That
-      job must also give the saved-plan, plan and replan inputs. saved-plan names the saved plan file the job will
-      apply, plan names the plan rendered from it with `terraform show -json`, and replan names the new plan the job
-      makes just before pre_deploy.
+      Where the CLI keeps the records. When it is empty, the action uses a directory of its own for each environment and
+      project-directory, under the runner's temporary directory. Every stage of the stack in that environment uses it,
+      so give every stage the same project-directory. A relative path is relative to project-directory. pre_deploy reads
+      the plan stage's record from it, and the step stops when it holds no record of the unit. When pre_deploy runs in a
+      different job from plan, download the plan job's records artifact and pass its directory here. In a project linked
+      to Iltero Platform, that job must also give the saved-plan, plan and replan inputs. saved-plan names the saved
+      plan file the job will apply, plan names the plan rendered from it with `terraform show -json`, and replan names
+      the new plan the job makes just before pre_deploy.
     required: false
     default: ""
   write-report:
     description: >-
       true or false. When true, the CLI writes a report of the unit's record for a person to read, as an HTML
-      page and as Markdown. The action uploads both as the artifact <artifact-name>-report and adds the Markdown
-      to the job summary. When the CLI does not write both files, the step fails at its end.
+      page and as Markdown. The action uploads both as the artifact <artifact-name>-report. When the CLI does not
+      write both files, the step fails at its end.
     required: false
     default: "true"
   store-records:
@@ -148,17 +150,6 @@ inputs:
     description: >-
       The number of days GitHub keeps the artifacts this action uploads, a whole number of 1 or more. When the
       input is empty, the repository's own artifact retention setting applies.
-    required: false
-    default: ""
-
-  operator-trust-file:
-    description: >-
-      The path of an operator trust file, which lists the signing keys of a self-hosted Iltero Platform. A relative
-      path is relative to project-directory. The action gives the file to the CLI, which reads it only when it
-      checks something that server signed, such as the assertion bundle of a tracked run. When the CLI refuses the
-      file, the step fails. The step stops before it runs the CLI when the path names no file or holds a control
-      character. When the input is empty, the action gives the CLI no operator trust file, even one the job set
-      some other way. Leave it empty for the hosted Iltero Platform.
     required: false
     default: ""
 
@@ -204,7 +195,6 @@ runs:
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
         WRITE_REPORT: ${{ inputs.write-report }}
         STORE_RECORDS: ${{ inputs.store-records }}
-        OPERATOR_TRUST_FILE: ${{ inputs.operator-trust-file }}
       run: '"${GITHUB_ACTION_PATH}/../scripts/iac/record.sh" run "${STAGE}"'
 
     - name: Upload the records

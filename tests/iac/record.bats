@@ -47,22 +47,23 @@ STAGE
 
   # A stand-in for the CLI. MARKS/exit-<stage> holds a stage's exit code,
   # MARKS/exit-scanners the scanner install's, MARKS/exit-state the state
-  # check's and MARKS/in-scope-exit the answer of `record in-scope`.
+  # check's and MARKS/scope-exit the answer of `record scope`.
   # MARKS/no-report makes the report exit 5 without writing. Each stage writes
   # the unit's record, which expects pre_deploy with MARKS/expects-pre-deploy,
   # and post_verify with MARKS/expects-post-verify.
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
 #!/bin/bash
 echo "iltero $*" >> "${STUB_LOG}"
+[[ -z "${ILTERO_OPERATOR_TRUST_FILE+set}" ]] || echo "operator trust file reached the CLI" >> "${STUB_LOG}"
 if [[ "$1 $2" == "scanners install" ]]; then
   echo "scanners install ILTERO_CACHE_DIR=${ILTERO_CACHE_DIR}" >> "${STUB_LOG}"
   echo "Trivy <installed>"
   [[ ! -e "${MARKS}/exit-scanners" ]] || exit "$(cat "${MARKS}/exit-scanners")"
   exit 0
 fi
-if [[ "$1 $2" == "record in-scope" ]]; then
+if [[ "$1 $2" == "record scope" ]]; then
   echo "::error::injected by the record"
-  [[ ! -e "${MARKS}/in-scope-exit" ]] || exit "$(cat "${MARKS}/in-scope-exit")"
+  [[ ! -e "${MARKS}/scope-exit" ]] || exit "$(cat "${MARKS}/scope-exit")"
   [[ -f "$3/car.json" ]] || exit 5
   python3 -I -c 'import json, sys
 try:
@@ -81,7 +82,16 @@ case "$1 $2" in
     [[ ! -e "${MARKS}/exit-state" ]] || exit "$(cat "${MARKS}/exit-state")"
     exit 0
     ;;
+  "record verify")
+    echo "record <verified> ${3##*/units/}"
+    [[ ! -e "${MARKS}/exit-verify" ]] || exit "$(cat "${MARKS}/exit-verify")"
+    exit 0
+    ;;
   "record report")
+    if [[ "$4" == --summary ]]; then
+      echo "### Summary of <${3##*/units/}>"
+      exit 0
+    fi
     [[ ! -e "${MARKS}/no-report" ]] || exit 5
     format="${4#--format=}" dir="${5#--out=}"
     [[ "${format}" == markdown ]] && extension=md || extension="${format}"
@@ -309,9 +319,14 @@ stage_call() {
   [ "${status}" -eq 0 ]
   stage_call pre_deploy | grep -qx "iltero iac check --stage=pre_deploy --unit=network --out=${BATS_TEST_TMPDIR}/from-plan-job --environment=production --upload"
   ! grep -q "state check" "${STUB_LOG}" || false
-  # A linked project asks the server first. It asks whether the record
-  # requires the stage only after the CLI passed it, to word the summary.
-  [ "$(grep -E "^iltero (iac check --stage=pre_deploy|record in-scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'iac check\nrecord in-scope' ]
+}
+
+@test "a linked pre_deploy given the plan asks whether the record requires the stage only after the check passed" {
+  run "${RECORD}" run plan
+  : > "${STUB_LOG}"
+  PLAN="./plan.json" run "${RECORD}" run pre_deploy
+  [ "${status}" -eq 0 ]
+  [ "$(grep -E "^iltero (iac check --stage=pre_deploy|record scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'iac check\nrecord scope' ]
 }
 
 @test "a linked pre_deploy that the record leaves out reads not required in the summary" {
@@ -320,17 +335,54 @@ stage_call() {
   run "${RECORD}" run pre_deploy
   [ "${status}" -eq 0 ]
   stage_call pre_deploy
-  grep -q "^iltero record in-scope ${RECORDS}/units/network --stage=pre_deploy$" "${STUB_LOG}"
+  grep -q "^iltero record scope ${RECORDS}/units/network --stage=pre_deploy$" "${STUB_LOG}"
   grep -q "Result: not required." "${GITHUB_STEP_SUMMARY}"
-  # The details show the check before the question, in the order they ran.
-  [ "$(grep -o "<summary>network: [a-z -]*" "${GITHUB_STEP_SUMMARY}" | head -2)" == $'<summary>network: pre-deploy\n<summary>network: is the pre-deploy stage required' ]
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a linked pre_deploy that the record requires stops and names the plan input when it is missing" {
+  touch "${MARKS}/expects-pre-deploy"
+  run "${RECORD}" run plan
+  SAVED_PLAN="./tfplan" REPLAN="./plan.json" run "${RECORD}" run pre_deploy
+  [ "${status}" -eq 1 ]
+  [[ "${output}" == *"The record of unit 'network' requires the pre-deploy stage, so this step needs the plan input. Give it the plan as JSON, made with 'terraform show -json' from the saved plan file this job will apply."* ]]
+  ! stage_call pre_deploy || false
+}
+
+@test "a linked pre_deploy with no plan input asks once, before the check, whether the record requires the stage" {
+  run "${RECORD}" run plan
+  : > "${STUB_LOG}"
+  run "${RECORD}" run pre_deploy
+  [ "${status}" -eq 0 ]
+  [ "$(grep -E "^iltero (iac check --stage=pre_deploy|record scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'record scope\niac check' ]
+}
+
+@test "a linked pre_deploy that the record does not require still reads failed when its check fails" {
+  run "${RECORD}" run plan
+  : > "${GITHUB_STEP_SUMMARY}"
+  echo 9 > "${MARKS}/exit-pre_deploy"
+  run "${RECORD}" run pre_deploy
+  [ "${status}" -eq 9 ]
+  stage_call pre_deploy
+  grep -q "Result: failed." "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "Result: not required." "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a linked pre_deploy with no plan input fails before the check when the CLI cannot say whether the record requires the stage" {
+  run "${RECORD}" run plan
+  : > "${GITHUB_STEP_SUMMARY}"
+  echo 9 > "${MARKS}/scope-exit"
+  run "${RECORD}" run pre_deploy
+  [ "${status}" -eq 9 ]
+  ! stage_call pre_deploy || false
+  grep -q "Result: record does not verify." "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a linked pre_deploy that the record requires reads passed in the summary" {
   touch "${MARKS}/expects-pre-deploy"
   run "${RECORD}" run plan
   : > "${GITHUB_STEP_SUMMARY}"
-  run "${RECORD}" run pre_deploy
+  PLAN="./plan.json" run "${RECORD}" run pre_deploy
   [ "${status}" -eq 0 ]
   grep -q "Result: passed." "${GITHUB_STEP_SUMMARY}"
 }
@@ -340,18 +392,19 @@ stage_call() {
   run "${RECORD}" run plan
   : > "${STUB_LOG}"
   echo 1 > "${MARKS}/exit-pre_deploy"
-  run "${RECORD}" run pre_deploy
+  PLAN="./plan.json" run "${RECORD}" run pre_deploy
   [ "${status}" -eq 1 ]
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
   grep -q "Result: failed." "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a linked pre_deploy that passed fails when the CLI then cannot say whether the record requires the stage" {
   run "${RECORD}" run plan
   : > "${GITHUB_STEP_SUMMARY}"
-  echo 9 > "${MARKS}/in-scope-exit"
-  run "${RECORD}" run pre_deploy
+  echo 9 > "${MARKS}/scope-exit"
+  PLAN="./plan.json" run "${RECORD}" run pre_deploy
   [ "${status}" -eq 9 ]
+  stage_call pre_deploy
   [[ "${output}" == *"The CLI could not say whether the record of unit 'network' requires the pre-deploy stage."* ]]
   grep -q "Result: record does not verify." "${GITHUB_STEP_SUMMARY}"
 }
@@ -402,7 +455,7 @@ stage_call() {
     LINKED=false env "${inputs}" "${RECORD}" run pre_deploy > "${BATS_TEST_TMPDIR}/refused.txt" 2>&1 && return 1
     grep -qF "In a project not linked to the server, pre_deploy does not read the plan, saved-plan or replan input. Remove them from this step." "${BATS_TEST_TMPDIR}/refused.txt"
   done
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
 }
 
 @test "pre_deploy is not required for a local record, and checks nothing" {
@@ -442,7 +495,7 @@ stage_call() {
   run "${RECORD}" run pre_deploy
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"The records directory holds no record of unit 'network'. Run the plan stage first."* ]]
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
   ! stage_call pre_deploy || false
 }
 
@@ -451,15 +504,15 @@ stage_call() {
   : > "${GITHUB_STEP_SUMMARY}"
   LINKED=false run "${RECORD}" run pre_deploy
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope ${RECORDS}/units/network --stage=pre_deploy$" "${STUB_LOG}"
-  grep -qx "The pre_deploy stage is out of scope." "${RUNNER_TEMP}/iltero-record-iac/production/${STACK_FOLDER}/units/network/pre_deploy/in-scope-pre_deploy.txt"
+  grep -q "^iltero record scope ${RECORDS}/units/network --stage=pre_deploy$" "${STUB_LOG}"
+  grep -qx "The pre_deploy stage is out of scope." "${RUNNER_TEMP}/iltero-record-iac/production/${STACK_FOLDER}/units/network/pre_deploy/scope-pre_deploy.txt"
   commands_paused_around "::error::injected by the record"
-  grep -q "<summary>network: is the pre-deploy stage required?</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "any other answer than in or out of scope fails a local pre_deploy with the CLI's code" {
   LINKED=false run "${RECORD}" run plan
-  echo 2 > "${MARKS}/in-scope-exit"
+  echo 2 > "${MARKS}/scope-exit"
   LINKED=false run "${RECORD}" run pre_deploy
   [ "${status}" -eq 2 ]
   grep -q "Result: record unreadable." "${GITHUB_STEP_SUMMARY}"
@@ -585,14 +638,14 @@ stage_call() {
 @test "a linked post_verify that the record leaves out reads not required in the summary" {
   run "${RECORD}" run post_verify
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope ${RECORDS}/units/network --stage=post_verify$" "${STUB_LOG}"
+  grep -q "^iltero record scope ${RECORDS}/units/network --stage=post_verify$" "${STUB_LOG}"
   grep -q "Result: not required." "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a post_verify in a project not linked to the server reads passed and does not ask whether the record requires the stage" {
   LINKED=false run "${RECORD}" run post_verify
   [ "${status}" -eq 0 ]
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
   grep -q "Result: passed." "${GITHUB_STEP_SUMMARY}"
 }
 
@@ -600,12 +653,12 @@ stage_call() {
   touch "${MARKS}/expects-post-verify"
   run "${RECORD}" run post_verify
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope ${RECORDS}/units/network --stage=post_verify$" "${STUB_LOG}"
+  grep -q "^iltero record scope ${RECORDS}/units/network --stage=post_verify$" "${STUB_LOG}"
   grep -q "Result: passed." "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a linked post_verify that passed fails when the CLI then cannot say whether the record requires the stage" {
-  echo 2 > "${MARKS}/in-scope-exit"
+  echo 2 > "${MARKS}/scope-exit"
   run "${RECORD}" run post_verify
   [ "${status}" -eq 2 ]
   grep -q "Result: record unreadable." "${GITHUB_STEP_SUMMARY}"
@@ -727,17 +780,27 @@ stage_call() {
 
 # --- summary and report ------------------------------------------------------
 
-@test "the summary names the unit and stage, and shows the CLI's output escaped" {
+@test "the summary names the unit and stage, then shows the record's summary as the CLI wrote it, in place of the CLI's output" {
   run "${RECORD}" run plan
   grep -q "^## Iltero record: network, plan$" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "iltero record report ${RECORDS}/units/network --summary" "${STUB_LOG}"
+  grep -qx "### Summary of <network>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "<summary>network: plan</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a unit with no record shows the CLI's output, named in words and with HTML escaped" {
+  echo 4 > "${MARKS}/exit-state"
+  run "${RECORD}" run plan
   grep -q "<summary>network: state check</summary>" "${GITHUB_STEP_SUMMARY}"
-  grep -q "plan &lt;checked&gt; for network" "${GITHUB_STEP_SUMMARY}"
+  grep -q "state &lt;checked&gt;" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report" "${STUB_LOG}" || false
 }
 
 @test "the summary shows a unit name as written" {
   UNIT="app-db" run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
-  grep -q "<summary>app-db: plan</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qxF "## Iltero record: app\\-db, plan" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <app-db>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a line of the CLI's output cannot act as a workflow command" {
@@ -745,13 +808,14 @@ stage_call() {
   commands_paused_around "::warning::plan <checked> for network"
 }
 
-@test "the unit's record gets a report, in the artifact and the summary" {
+@test "the unit's record gets a report in the artifact, and not in the summary" {
   run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   local reports="${RUNNER_TEMP}/iltero-record-iac/production/${STACK_FOLDER}/reports"
   grep -qx "report-directory=${reports}" "${GITHUB_OUTPUT}"
   [ -f "${reports}/network/record-report.html" ]
-  grep -q "<summary>network: report</summary>" "${GITHUB_STEP_SUMMARY}"
+  [ -f "${reports}/network/record-report.md" ]
+  ! grep -q "report <markdown>" "${GITHUB_STEP_SUMMARY}" || false
 }
 
 @test "a report the CLI does not write fails the step" {
@@ -778,7 +842,7 @@ stage_call() {
 @test "with write-report false, no report is written" {
   WRITE_REPORT=false run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
-  ! grep -q "record report" "${STUB_LOG}" || false
+  ! grep -q "record report .*--format=" "${STUB_LOG}" || false
   ! grep -q "^report-directory=" "${GITHUB_OUTPUT}" || false
 }
 
@@ -937,9 +1001,54 @@ stage_call() {
   ! grep -q "scanners install" "${STUB_LOG}" || false
 }
 
-@test "an operator-trust-file input that names no file stops the step before the CLI checks the stage" {
-  OPERATOR_TRUST_FILE=missing.json run "${RECORD}" run plan
-  [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The operator-trust-file input names no file: 'missing.json'."* ]]
-  ! grep -q "^iltero iac check" "${STUB_LOG}" || false
+@test "no CLI call in the plan stage gets an operator trust file, even one the job set" {
+  ILTERO_OPERATOR_TRUST_FILE=/elsewhere/operator.json run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  grep -q "^iltero iac check --stage=plan " "${STUB_LOG}"
+  ! grep -q "operator trust file reached the CLI" "${STUB_LOG}" || false
+}
+
+# --- verifying the record ----------------------------------------------------
+
+@test "the unit's record is verified after the stage, with the CLI's output shown paused" {
+  run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  grep -qx "iltero record verify ${RECORDS}/units/network" "${STUB_LOG}"
+  commands_paused_around "record <verified> network"
+  ! grep -q "<summary>network: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a record that does not verify fails the step with the CLI's code, in a tracked and a local run" {
+  local linked
+  echo 9 > "${MARKS}/exit-verify"
+  for linked in true false; do
+    : > "${GITHUB_STEP_SUMMARY}"
+    LINKED="${linked}" run "${RECORD}" run plan
+    [ "${status}" -eq 9 ]
+    [[ "${output}" == *"::error::The CLI could not verify the record of unit 'network'. Its output above, and in the job summary, says why."* ]]
+    grep -q "Result: record does not verify." "${GITHUB_STEP_SUMMARY}"
+    grep -q "<summary>network: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  done
+}
+
+@test "a record the CLI cannot read fails the step with the CLI's code" {
+  echo 5 > "${MARKS}/exit-verify"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 5 ]
+  grep -q "Result: record unreadable." "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "a failed stage with no record has none to verify, and keeps its code" {
+  echo 4 > "${MARKS}/exit-state"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 4 ]
+  ! grep -q "record verify" "${STUB_LOG}" || false
+}
+
+@test "a failed stage whose record does not verify ends with the record check's code, and its result names the record" {
+  echo 6 > "${MARKS}/exit-plan"
+  echo 9 > "${MARKS}/exit-verify"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 9 ]
+  grep -q "Result: record does not verify." "${GITHUB_STEP_SUMMARY}"
 }

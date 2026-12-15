@@ -1,0 +1,4 @@
+# Text the check would otherwise refuse. Each line must also appear in a file
+# under scripts/ or tests/.
+# A registry address in the scan tests.
+localhost:5000

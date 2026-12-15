@@ -137,9 +137,10 @@ record_event() {
         ${SCANNER_REPORT_OPTIONS[@]+"${SCANNER_REPORT_OPTIONS[@]}"} "${run_args[@]}"
       ;;
     pre_deploy)
-      # Optional: the plan rendered from the saved plan file the job will
-      # apply, that file, and a new plan made just before the apply. A later
-      # job that applies the plan gives all three.
+      # The plan rendered from the saved plan file the job will apply, that
+      # file, and a new plan made just before the apply. A later job that
+      # applies the plan gives all three. The plan is missing here only when
+      # the unit's record does not require the stage.
       local plan_args=()
       if [[ -n "${PLAN:-}" ]]; then
         require_named_file plan "${PLAN}"
@@ -199,7 +200,6 @@ cmd_run() {
   STAGE="$1"
   check_stage_input "${STAGE}"
   require_environment_name "${ENVIRONMENT:-}"
-  set_operator_trust_file
   require_true_or_false state-unreadable "${STATE_UNREADABLE:-}"
   [[ "${STATE_UNREADABLE}" == false || "${STAGE}" == post_deploy ]] \
     || die "The state-unreadable input applies only to the post_deploy stage."
@@ -250,12 +250,20 @@ cmd_run() {
   local run_args=(--unit="${UNIT}" --out="${out}" --environment="${ENVIRONMENT}" ${SERVER_OPTIONS[@]+"${SERVER_OPTIONS[@]}"})
   # A pull request's plan is a local preview, never recorded on the server.
   ! is_pull_request_event || run_args+=(--local)
-  local status=0 result
+  local status=0 result required=""
   if [[ "${STAGE}" == pre_deploy ]]; then
     [[ -f "${out}/units/${UNIT}/car.json" ]] \
       || die "The records directory holds no record of unit '${UNIT}'. Run the plan stage first. In another job, download the plan job's records artifact and pass its directory as records-directory."
+    if [[ "${linked}" == true && -z "${PLAN:-}" ]]; then
+      # The stage needs the plan only when the unit's record requires it.
+      required="$(record_requires_stage "${work}" "${out}" "${UNIT}" pre_deploy)" || status=$?
+      [[ "${required}" != true ]] \
+        || die "The record of unit '${UNIT}' requires the pre-deploy stage, so this step needs the plan input. Give it the plan as JSON, made with 'terraform show -json' from the saved plan file this job will apply."
+    fi
   fi
-  if [[ "${STAGE}" == pre_deploy && "${linked}" == false ]]; then
+  if [[ "${status}" -ne 0 ]]; then
+    result="$(record_failure_result "${status}")"
+  elif [[ "${STAGE}" == pre_deploy && "${linked}" == false ]]; then
     # Pre-deploy checks facts only the server holds, so it reads no file here.
     [[ -z "${PLAN:-}" && -z "${SAVED_PLAN:-}" && -z "${REPLAN:-}" ]] \
       || die "In a project not linked to the server, pre_deploy does not read the plan, saved-plan or replan input. Remove them from this step."
@@ -276,10 +284,10 @@ cmd_run() {
     if [[ "${status}" -eq 0 && "${linked}" == true && ("${STAGE}" == pre_deploy || "${STAGE}" == post_verify) ]]; then
       # The CLI also exits 0, and checks nothing, when the server says the
       # environment's policy leaves the stage out. Ask the CLI whether the
-      # unit's record requires the stage, so the summary does not read
-      # "passed" for a stage that checked nothing.
-      local required
-      required="$(record_requires_stage "${work}" "${out}" "${UNIT}" "${STAGE}")" || status=$?
+      # unit's record requires the stage, unless this step already asked, so
+      # the summary does not read "passed" for a stage that checked nothing.
+      [[ -n "${required}" ]] \
+        || required="$(record_requires_stage "${work}" "${out}" "${UNIT}" "${STAGE}")" || status=$?
       if [[ "${status}" -ne 0 ]]; then
         result="$(record_failure_result "${status}")"
       elif [[ "${required}" == false ]]; then
@@ -288,14 +296,29 @@ cmd_run() {
     fi
   fi
 
+  local verify_status=0
+  if [[ -f "${out}/units/${UNIT}/car.json" ]]; then
+    verify_written_record "${work}" "${out}" "${UNIT}" || verify_status=$?
+    if [[ "${verify_status}" -ne 0 ]]; then
+      status="${verify_status}"
+      result="$(record_failure_result "${verify_status}")"
+    fi
+  fi
+
   local details="${work}/details.md" step report_missing=0
   : > "${details}"
-  for step in state-check "${STAGE}" "in-scope-${STAGE}"; do
-    [[ -f "${work}/${step}.txt" ]] || continue
-    append_details_block "${details}" "${UNIT}: $(details_title "${step}")" "${work}/${step}.txt"
-  done
-  if [[ "${report}" == true && -f "${out}/units/${UNIT}/car.json" ]]; then
-    write_report "${UNIT}" "${out}/units/${UNIT}" "${reports}" "${details}" "${work}/report.txt" || report_missing=1
+  if [[ -f "${out}/units/${UNIT}/car.json" ]]; then
+    append_record_summary "${details}" "${UNIT}" "${out}/units/${UNIT}" "${work}"
+    [[ "${verify_status}" -eq 0 ]] \
+      || append_details_block "${details}" "${UNIT}: record verify" "${work}/verify.txt"
+    [[ "${report}" != true ]] \
+      || write_report "${UNIT}" "${out}/units/${UNIT}" "${reports}" "${work}/report.txt" || report_missing=1
+  else
+    # With no record, the CLI's own output says why.
+    for step in state-check "${STAGE}" "scope-${STAGE}"; do
+      [[ -f "${work}/${step}.txt" ]] || continue
+      append_details_block "${details}" "${UNIT}: $(details_title "${step}")" "${work}/${step}.txt"
+    done
   fi
   {
     echo "## Iltero record: $(markdown_escape "${UNIT}"), ${STAGE//_/-}"
@@ -305,6 +328,8 @@ cmd_run() {
     cat "${details}"
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+  [[ "${verify_status}" -eq 0 ]] \
+    || exit_with_error "${status}" "The CLI could not verify the record of unit '${UNIT}'. Its output above, and in the job summary, says why."
   [[ "${status}" -eq 0 ]] || exit "${status}"
   [[ "${report_missing}" -eq 0 ]] || die "The CLI wrote no report for unit '${UNIT}'. See the log."
 }

@@ -1,11 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    # The workflows ("/") and each composite action pin the actions they use
-    # in their own files, so each folder is listed.
+    # The workflows and the setup action ("/") and each other composite action
+    # pin the actions they use in their own files, so each folder is listed.
     directories:
       - "/"
-      - "/setup"
       - "/deploy"
       - "/preview"
       - "/comment"

@@ -1,11 +1,17 @@
 #!/bin/bash
 #
 # Helpers shared by every action. Source this file; it defines functions and
-# constants, turns off one Bash option and sets the file mode mask.
+# constants, turns off one Bash option, sets the file mode mask and clears the
+# CLI's operator trust file setting.
 
 # The files and folders the actions' scripts create can be read only by the
 # job's own user. Plans, state and readings can hold secret values.
 umask 077
+
+# The CLI trusts only Iltero's own signing keys. The actions clear
+# ILTERO_OPERATOR_TRUST_FILE, the CLI setting that adds other keys, even when
+# the job sets it.
+unset ILTERO_OPERATOR_TRUST_FILE
 
 # Bash 5.2 and later read "&" in a replacement as the matched text. Every
 # replacement here means a literal "&". Older Bash has no such option.

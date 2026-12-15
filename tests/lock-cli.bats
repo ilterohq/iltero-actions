@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 #
 # Tests for scripts/lock-cli.py, which pins the Iltero CLI that `setup`
-# installs. Each test runs a copy of the script, so it writes a setup/ folder
+# installs. Each test runs a copy of the script, so it writes a pins/ folder
 # of its own, against a git checkout that holds a small lock file.
 
 load test_helper
@@ -9,7 +9,7 @@ load test_helper
 setup() {
   SCHEMAS_COMMIT="$(printf 'b%.0s' {1..40})"
   TREE="${BATS_TEST_TMPDIR}/tree"
-  mkdir -p "${TREE}/scripts" "${TREE}/setup"
+  mkdir -p "${TREE}/scripts" "${TREE}/pins"
   cp "${REPO_ROOT}/scripts/lock-cli.py" "${TREE}/scripts/"
   LOCK_CLI="${TREE}/scripts/lock-cli.py"
 
@@ -75,19 +75,19 @@ lock() {
 @test "the sources file names both pinned commits" {
   lock
   [ "${status}" -eq 0 ]
-  [ "$(cat "${TREE}/setup/cli-sources.txt")" = "$(printf 'iltero-schemas %s\niltero-cli %s' "${SCHEMAS_COMMIT}" "${CLI_COMMIT}")" ]
+  [ "$(cat "${TREE}/pins/cli-sources.txt")" = "$(printf 'iltero-schemas %s\niltero-cli %s' "${SCHEMAS_COMMIT}" "${CLI_COMMIT}")" ]
 }
 
 @test "only the sources file names the pinned commits, never the requirements file" {
   lock
   [ "${status}" -eq 0 ]
-  ! grep -q "${CLI_COMMIT}" "${TREE}/setup/cli-requirements.txt" || false
-  ! grep -q "${SCHEMAS_COMMIT}" "${TREE}/setup/cli-requirements.txt" || false
+  ! grep -q "${CLI_COMMIT}" "${TREE}/pins/cli-requirements.txt" || false
+  ! grep -q "${SCHEMAS_COMMIT}" "${TREE}/pins/cli-requirements.txt" || false
 }
 
 @test "the requirements hold the default and cloud packages and the build backend, each with its hash" {
   lock
-  local requirements="${TREE}/setup/cli-requirements.txt"
+  local requirements="${TREE}/pins/cli-requirements.txt"
   grep -qx 'typer==1.0.0 \\' "${requirements}"
   grep -qx 'boto3==2.0.0 \\' "${requirements}"
   grep -qx 'hatchling==1.0.0 \\' "${requirements}"
@@ -97,16 +97,16 @@ lock() {
 
 @test "development packages and the source-installed contract are left out" {
   lock
-  ! grep -q "^pytest==" "${TREE}/setup/cli-requirements.txt" || false
-  ! grep -q "^iltero-schemas==" "${TREE}/setup/cli-requirements.txt" || false
+  ! grep -q "^pytest==" "${TREE}/pins/cli-requirements.txt" || false
+  ! grep -q "^iltero-schemas==" "${TREE}/pins/cli-requirements.txt" || false
 }
 
 @test "the lock file is read as committed, never from the working tree" {
   write_lock "sha256:uncommitted"
   lock
   [ "${status}" -eq 0 ]
-  grep -qx '    --hash=sha256:committed' "${TREE}/setup/cli-requirements.txt"
-  ! grep -q "uncommitted" "${TREE}/setup/cli-requirements.txt" || false
+  grep -qx '    --hash=sha256:committed' "${TREE}/pins/cli-requirements.txt"
+  ! grep -q "uncommitted" "${TREE}/pins/cli-requirements.txt" || false
 }
 
 @test "a schemas commit that is not a full commit is refused" {
@@ -144,7 +144,7 @@ TOML
   git -C "${CHECKOUT}" commit -q -am "typer with extras"
   lock
   [ "${status}" -eq 0 ]
-  [ "$(grep -c '^typer==' "${TREE}/setup/cli-requirements.txt")" -eq 1 ]
+  [ "$(grep -c '^typer==' "${TREE}/pins/cli-requirements.txt")" -eq 1 ]
 }
 
 @test "a lock file with two different entries for one package is refused, whatever the name's case or separators" {
@@ -169,8 +169,8 @@ TOML
 @test "the requirements come from the lock file of the commit the sources file pins" {
   lock
   [ "${status}" -eq 0 ]
-  grep -qx "iltero-cli ${CLI_COMMIT}" "${TREE}/setup/cli-sources.txt"
-  grep -q "sha256:committed" "${TREE}/setup/cli-requirements.txt"
+  grep -qx "iltero-cli ${CLI_COMMIT}" "${TREE}/pins/cli-sources.txt"
+  grep -q "sha256:committed" "${TREE}/pins/cli-requirements.txt"
 }
 
 @test "a lock entry in no group is left out of the requirements" {
@@ -184,7 +184,7 @@ TOML
   git -C "${CHECKOUT}" commit -q -am "an entry in no group"
   lock
   [ "${status}" -eq 0 ]
-  ! grep -q "groupless" "${TREE}/setup/cli-requirements.txt" || false
+  ! grep -q "groupless" "${TREE}/pins/cli-requirements.txt" || false
 }
 
 @test "a CLI checkout that is not a git checkout is refused with a message, not a traceback" {
@@ -235,5 +235,5 @@ TOML
   git -C "${CHECKOUT}" commit -q -am "a package in default only with extras"
   lock
   [ "${status}" -eq 0 ]
-  grep -q "^extra-only==1.0.0" "${TREE}/setup/cli-requirements.txt"
+  grep -q "^extra-only==1.0.0" "${TREE}/pins/cli-requirements.txt"
 }

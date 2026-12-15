@@ -8,7 +8,7 @@
 #   setup.sh check    Refuse untrusted events and unsupported runners.
 #   setup.sh cli      Install the Iltero CLI and its evaluator at the pinned versions.
 #
-# GITHUB_ACTION_PATH is the `setup/` folder. It holds the pins:
+# The pins are in the repository's pins/ folder:
 #   cli-sources.txt           The commits of iltero-schemas and iltero-cli to install.
 #   cli-requirements.txt      Every other package the CLI needs, with hashes.
 #                             Written by scripts/lock-cli.py.
@@ -20,6 +20,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/install.sh"
 
 readonly OPA_RELEASES_URL="https://github.com/open-policy-agent/opa/releases/download"
 readonly GITHUB_URL="https://github.com"
+# The folder that holds the pins. It is found relative to this script, so the
+# pins always come from the same commit as the script.
+PINS_DIR="$(dirname "${BASH_SOURCE[0]}")/../pins"
+readonly PINS_DIR
+
 cmd_check() {
   refuse_untrusted_event
   runner_platform > /dev/null
@@ -28,7 +33,7 @@ cmd_check() {
 # Prints the commit pinned for a source package in cli-sources.txt.
 pinned_source_commit() {
   local package="$1"
-  local sources="${GITHUB_ACTION_PATH}/cli-sources.txt"
+  local sources="${PINS_DIR}/cli-sources.txt"
   local name commit
   [[ -f "${sources}" ]] || die "This release of the actions pins no Iltero CLI: ${sources} is missing."
   # A last line with no newline at its end is read too.
@@ -94,7 +99,7 @@ print(json.loads(distribution(sys.argv[1]).read_text("direct_url.json"))["vcs_in
 }
 
 cmd_cli() {
-  local requirements="${GITHUB_ACTION_PATH}/cli-requirements.txt"
+  local requirements="${PINS_DIR}/cli-requirements.txt"
   [[ -f "${requirements}" ]] || die "This release of the actions pins no Iltero CLI: ${requirements} is missing."
 
   local schemas_commit cli_commit dir venv

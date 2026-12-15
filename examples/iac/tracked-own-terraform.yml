@@ -92,7 +92,7 @@ on:
 permissions: {}
 
 env:
-  ILTERO_API_URL: https://api.iltero.io/v1
+  ILTERO_API_URL: https://api.iltero.com/v1
 
 jobs:
   deploy:
@@ -115,10 +115,10 @@ jobs:
         with:
           terraform_version: 1.17.3 # the version deploy and preview install by default
           terraform_wrapper: false
-      - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+      - uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: arn:aws:iam::123456789012:role/iltero-deploy-production
+          role-to-assume: arn:aws:iam::111122223333:role/iltero-deploy-production
           aws-region: eu-west-1
       # Terraform's plan, apply log, state and readings go in one folder that
       # only the job's user can read. The last step deletes it.
@@ -313,7 +313,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+      - uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
       - uses: ilterohq/iltero-actions/close@0000000000000000000000000000000000000000 # v0.3.0
         with:
           environment: production

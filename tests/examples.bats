@@ -10,12 +10,14 @@
 load test_helper
 
 # Prints one line per Iltero step of a workflow: "<id> <action> <input>...".
-# A step without an id prints "-" as its id.
+# A step without an id prints "-" as its id. The setup action, at the
+# repository's root, prints "." as its action.
 iltero_steps() {
   awk '
     function flush() { if (action != "") print (id == "" ? "-" : id), action, inputs; id = ""; action = ""; inputs = ""; in_with = 0 }
     /^      - / { flush() }
     /^      (- |  )id: / { sub(/.*id: */, ""); id = $0 }
+    /^      (- |  )uses: ilterohq\/iltero-actions@/ { action = "." }
     /^      (- |  )uses: ilterohq\/iltero-actions\// { line = $0; sub(/.*iltero-actions\//, "", line); sub(/@.*/, "", line); action = line }
     /^        with:/ { in_with = 1; next }
     in_with && /^          [a-z-]+:/ { key = $1; sub(/:$/, "", key); inputs = inputs " " key; next }
@@ -127,7 +129,7 @@ run_step() {
 @test "every Iltero action in an example is pinned to the same commit" {
   local file
   for file in $(examples); do
-    run bash -c "grep -oE 'ilterohq/iltero-actions/[a-z-]+@[0-9a-f]{40}' '${file}' | cut -d@ -f2 | sort -u | wc -l"
+    run bash -c "grep -oE 'ilterohq/iltero-actions(/[a-z-]+)?@[0-9a-f]{40}' '${file}' | cut -d@ -f2 | sort -u | wc -l"
     [ "${output//[[:space:]]/}" = "1" ]
   done
 }
@@ -331,7 +333,7 @@ header_text() {
 @test "no example passes Terraform settings to setup, which installs no Terraform" {
   local file
   for file in $(examples); do
-    ! grep -A3 'iltero-actions/setup@' "${file}" | grep -qE '^          (install-terraform|terraform-version):' || false
+    ! grep -A3 'iltero-actions@' "${file}" | grep -qE '^          (install-terraform|terraform-version):' || false
   done
 }
 
@@ -470,7 +472,7 @@ job_outputs() {
 @test "the tracked image build example keeps the image's record in the build run's artifact store, after the cloud credentials are set" {
   local example="${REPO_ROOT}/examples/image/tracked-build.yml"
   [ "$(grep -c '^          store-records: true$' "${example}")" -eq 1 ]
-  [ "$(job_actions "${example}" record | grep -v '^actions/' | tr '\n' ' ')" = "ilterohq/iltero-actions/setup aws-actions/configure-aws-credentials ilterohq/iltero-actions/record-image ilterohq/iltero-actions/close " ]
+  [ "$(job_actions "${example}" record | grep -v '^actions/' | tr '\n' ' ')" = "ilterohq/iltero-actions aws-actions/configure-aws-credentials ilterohq/iltero-actions/record-image ilterohq/iltero-actions/close " ]
 }
 
 # Prints the actions one job of a workflow uses, one per line, without their commits.
@@ -539,7 +541,7 @@ step_script() {
 
 @test "the image build example with no account scans the pushed image with scan-image, keeps the scanners' files, then records the image" {
   local example="${REPO_ROOT}/examples/image/build.yml"
-  [ "$(job_actions "${example}" record | tr '\n' ' ')" = "actions/checkout actions/download-artifact ilterohq/iltero-actions/scan-image actions/upload-artifact ilterohq/iltero-actions/setup ilterohq/iltero-actions/record-image " ]
+  [ "$(job_actions "${example}" record | tr '\n' ' ')" = "actions/checkout actions/download-artifact ilterohq/iltero-actions/scan-image actions/upload-artifact ilterohq/iltero-actions ilterohq/iltero-actions/record-image " ]
   [ "$(iltero_steps "${example}" | grep ' scan-image ')" = "scan scan-image  image platforms scanners registry-username registry-password" ]
   job_lines "${example}" record | grep -qxF '          image: ${{ needs.build.outputs.pushed }}'
   job_lines "${example}" record | grep -qxF '          platforms: ${{ env.IMAGE_PLATFORMS }}'
@@ -572,7 +574,7 @@ step_script() {
 @test "the tracked image build example records the image after the build, then closes the build run of that application" {
   local example="${REPO_ROOT}/examples/image/tracked-build.yml"
   job_lines "${example}" record | grep -qxF '    needs: build'
-  [ "$(job_actions "${example}" record | grep '^ilterohq/' | tr '\n' ' ')" = "ilterohq/iltero-actions/setup ilterohq/iltero-actions/record-image ilterohq/iltero-actions/close " ]
+  [ "$(job_actions "${example}" record | grep '^ilterohq/' | tr '\n' ' ')" = "ilterohq/iltero-actions ilterohq/iltero-actions/record-image ilterohq/iltero-actions/close " ]
   [ "$(grep -cE '^          application: \$\{\{ env\.APPLICATION \}\}$' "${example}")" -eq 2 ]
 }
 

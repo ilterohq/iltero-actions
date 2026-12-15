@@ -24,8 +24,8 @@ setup() {
   ln -s "$(command -v python3)" "${TOOLS}/venv/bin/python"
 
   # A stand-in for the CLI. MARKS/exit-check holds the image check's exit
-  # code. The check writes the unit's record. MARKS/in-scope-exit holds the
-  # exit code of `record in-scope`, 0 (in scope) when it is not there.
+  # code. The check writes the unit's record. MARKS/scope-exit holds the
+  # exit code of `record scope`, 0 (in scope) when it is not there.
   # MARKS/verify-exit holds the exit code of `record verify`, 0 when it is not
   # there.
   cat > "${TOOLS}/venv/bin/iltero" << 'STUB'
@@ -36,9 +36,13 @@ case "$1 $2" in
     echo "{\"linked\": ${LINKED}}"
     exit 0
     ;;
-  "record in-scope")
+  "record scope")
     echo "::warning::scope <answer> for $3"
-    [[ ! -e "${MARKS}/in-scope-exit" ]] || exit "$(cat "${MARKS}/in-scope-exit")"
+    [[ ! -e "${MARKS}/scope-exit" ]] || exit "$(cat "${MARKS}/scope-exit")"
+    exit 0
+    ;;
+  "record report")
+    echo "### Summary of <${3##*/units/}>"
     exit 0
     ;;
   "record verify")
@@ -392,11 +396,21 @@ STUB
 
 # --- summary -----------------------------------------------------------------
 
-@test "the summary names the unit and image, and shows the CLI's output escaped" {
+@test "the summary names the unit and image, then shows the record's summary as the CLI wrote it, in place of the check's output" {
   run "${RECORD}" run plan
   grep -q "^## Iltero image record: root, plan$" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "iltero record report ${RECORDS}/units/root --summary" "${STUB_LOG}"
+  grep -qx "### Summary of <root>" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "<summary>root: image check, plan</summary>" "${GITHUB_STEP_SUMMARY}" || false
+}
+
+@test "a unit with no record shows the check's output with HTML escaped" {
+  sed -i.bak 's|^touch "${out}/units/${unit}/car.json"$|:|' "${TOOLS}/venv/bin/iltero"
+  echo 1 > "${MARKS}/exit-check"
+  run "${RECORD}" run plan
   grep -q "<summary>root: image check, plan</summary>" "${GITHUB_STEP_SUMMARY}"
   grep -q "image &lt;checked&gt; for root" "${GITHUB_STEP_SUMMARY}"
+  ! grep -q "record report" "${STUB_LOG}" || false
 }
 
 @test "a line of the CLI's output cannot act as a workflow command" {
@@ -509,17 +523,17 @@ run_post_verify() {
 }
 
 @test "a linked post_verify that the record leaves out reads not required in the summary" {
-  echo 3 > "${MARKS}/in-scope-exit"
+  echo 3 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 0 ]
-  grep -qx "iltero record in-scope ${DEPLOYMENTS}/units/root --stage=post_verify" "${STUB_LOG}"
-  [ "$(grep -E "^iltero (image check|record in-scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord in-scope' ]
+  grep -qx "iltero record scope ${DEPLOYMENTS}/units/root --stage=post_verify" "${STUB_LOG}"
+  [ "$(grep -E "^iltero (image check|record scope) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord scope' ]
   grep -q "^Result: not required\.$" "${GITHUB_STEP_SUMMARY}"
-  [ "$(grep -o "<summary>root: [^<]*</summary>" "${GITHUB_STEP_SUMMARY}")" == $'<summary>root: image check, post-verify</summary>\n<summary>root: is the post-verify stage required?</summary>' ]
+  grep -qx "### Summary of <root>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the CLI's answer to whether the record requires post_verify is shown with workflow commands paused" {
-  echo 3 > "${MARKS}/in-scope-exit"
+  echo 3 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 0 ]
   commands_paused_around "::warning::scope <answer> for ${DEPLOYMENTS}/units/root"
@@ -528,7 +542,7 @@ run_post_verify() {
 @test "a linked post_verify that the record requires reads passed in the summary" {
   run_post_verify
   [ "${status}" -eq 0 ]
-  grep -q "^iltero record in-scope " "${STUB_LOG}"
+  grep -q "^iltero record scope " "${STUB_LOG}"
   grep -q "^Result: passed\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
@@ -536,12 +550,12 @@ run_post_verify() {
   echo 2 > "${MARKS}/exit-check"
   run_post_verify
   [ "${status}" -eq 2 ]
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
   grep -q "^Result: failed\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "a linked post_verify that passed fails when the CLI then says the record does not verify" {
-  echo 9 > "${MARKS}/in-scope-exit"
+  echo 9 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 9 ]
   [[ "${output}" == *"The CLI could not say whether the record of unit 'root' requires the post-verify stage."* ]]
@@ -549,7 +563,7 @@ run_post_verify() {
 }
 
 @test "a linked post_verify that passed fails when the CLI then cannot read the record" {
-  echo 5 > "${MARKS}/in-scope-exit"
+  echo 5 > "${MARKS}/scope-exit"
   run_post_verify
   [ "${status}" -eq 5 ]
   grep -q "^Result: record unreadable\.$" "${GITHUB_STEP_SUMMARY}"
@@ -558,7 +572,7 @@ run_post_verify() {
 @test "a post_verify in a project not linked to the server does not ask whether the record requires the stage" {
   LINKED=false APPLICATION="" run_post_verify
   [ "${status}" -eq 0 ]
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
   grep -q "^Result: passed\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
@@ -568,7 +582,7 @@ run_post_verify() {
     IMAGE="${DEPLOYED}" ENVIRONMENT=production run "${RECORD}" run "${stage}"
     [ "${status}" -eq 0 ]
   done
-  ! grep -q "record in-scope" "${STUB_LOG}" || false
+  ! grep -q "record scope" "${STUB_LOG}" || false
 }
 
 @test "every deployment stage needs the environment" {
@@ -706,14 +720,14 @@ run_post_verify() {
   IMAGE="${DEPLOYED}" ENVIRONMENT=production run "${RECORD}" run pre_deploy
   grep -q "^## Iltero image record: root, pre-deploy$" "${GITHUB_STEP_SUMMARY}"
   grep -q "^Environment: production\.$" "${GITHUB_STEP_SUMMARY}"
-  grep -q "<summary>root: image check, pre-deploy</summary>" "${GITHUB_STEP_SUMMARY}"
+  grep -qx "### Summary of <root>" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "the action passes every input to the script" {
   local input
   grep -qF "image/record.sh\" check \"\${STAGE}\"" "${REPO_ROOT}/record-image/action.yml"
   grep -qF "image/record.sh\" run \"\${STAGE}\"" "${REPO_ROOT}/record-image/action.yml"
-  for input in STAGE IMAGE APPLICATION ENVIRONMENT UNIT BUILD_METADATA IMAGE_INDEX IMAGE_LAYOUT ATTESTATION TEST_REPORTS SCANNER_REPORTS SCANNER_PACKAGE_LISTS VULNERABILITY_DATABASE_METADATA JAVA_DATABASE_METADATA VULNERABILITY_DATABASE_AGE_LIMIT_DAYS CLUSTER_ID WORKLOAD_BEFORE_PODS_LISTING PODS POD_OWNERS WORKLOAD_AFTER_PODS_LISTING RECORDS_DIRECTORY ARTIFACT_NAME STORE_RECORDS FAIL_ON_FAILED_ASSERTIONS OPERATOR_TRUST_FILE; do
+  for input in STAGE IMAGE APPLICATION ENVIRONMENT UNIT BUILD_METADATA IMAGE_INDEX IMAGE_LAYOUT ATTESTATION TEST_REPORTS SCANNER_REPORTS SCANNER_PACKAGE_LISTS VULNERABILITY_DATABASE_METADATA JAVA_DATABASE_METADATA VULNERABILITY_DATABASE_AGE_LIMIT_DAYS CLUSTER_ID WORKLOAD_BEFORE_PODS_LISTING PODS POD_OWNERS WORKLOAD_AFTER_PODS_LISTING RECORDS_DIRECTORY ARTIFACT_NAME STORE_RECORDS FAIL_ON_FAILED_ASSERTIONS; do
     grep -qE "^        ${input}: \\$\\{\\{ inputs\\.[a-z-]+ \\}\\}$" "${REPO_ROOT}/record-image/action.yml"
   done
   for input in stage environment image-layout scanner-reports scanner-package-lists vulnerability-database-metadata java-database-metadata vulnerability-database-age-limit-days cluster-id workload-before-pods-listing pods pod-owners workload-after-pods-listing fail-on-failed-assertions; do
@@ -745,13 +759,6 @@ run_post_verify() {
   [ "$(stack_folder_name)" != "${STACK_FOLDER}" ]
 }
 
-@test "an operator-trust-file input that names no file stops the step before the CLI checks the stage" {
-  OPERATOR_TRUST_FILE=missing.json run "${RECORD}" run plan
-  [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The operator-trust-file input names no file: 'missing.json'."* ]]
-  ! check_call || false
-}
-
 # --- record verify -----------------------------------------------------------
 
 # Runs the plan stage in a project not linked to the server.
@@ -764,7 +771,7 @@ run_local_plan() {
   [ "${status}" -eq 0 ]
   grep -qx "iltero record verify ${RECORDS}/units/root" "${STUB_LOG}"
   [ "$(grep -E "^iltero (image check|record verify) " "${STUB_LOG}" | cut -d" " -f2-3)" == $'image check\nrecord verify' ]
-  grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
+  [ "$(grep -n "^### Summary of <root>$" "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" -lt "$(grep -n "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" | cut -d: -f1)" ]
   grep -q "notes &lt;on the scans&gt; for ${RECORDS}/units/root" "${GITHUB_STEP_SUMMARY}"
   commands_paused_around "::warning::notes <on the scans> for ${RECORDS}/units/root"
   grep -q "^Result: passed\.$" "${GITHUB_STEP_SUMMARY}"
@@ -780,7 +787,7 @@ run_local_plan() {
   grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
-@test "in a tracked run, the record is not verified at any stage" {
+@test "in a tracked run, the record is verified at every stage, and one that does not verify fails the step" {
   run "${RECORD}" run plan
   [ "${status}" -eq 0 ]
   local stage
@@ -790,8 +797,11 @@ run_local_plan() {
   done
   run_post_verify
   [ "${status}" -eq 0 ]
-  ! grep -q "record verify" "${STUB_LOG}" || false
-  ! grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+  [ "$(grep -c "^iltero record verify " "${STUB_LOG}")" -eq 4 ]
+  echo 9 > "${MARKS}/verify-exit"
+  run "${RECORD}" run plan
+  [ "${status}" -eq 9 ]
+  grep -q "^Result: record does not verify\.$" "${GITHUB_STEP_SUMMARY}"
 }
 
 @test "in a local run, the record is verified after a check that failed, was undecided or did not run every required check" {
@@ -866,13 +876,17 @@ run_local_plan() {
   grep -qx "iltero record verify ${DEPLOYMENTS}/units/root" "${STUB_LOG}"
 }
 
-@test "record verify gets the operator trust file the step names, and no trust file the job set itself" {
-  echo '{}' > trust.json
-  OPERATOR_TRUST_FILE=trust.json run_local_plan
-  [ "${status}" -eq 0 ]
-  grep -qx "trust file: ${PROJECT}/trust.json" "${STUB_LOG}"
-  : > "${STUB_LOG}"
+@test "record verify gets no operator trust file, even one the job set" {
   ILTERO_OPERATOR_TRUST_FILE=/elsewhere/trust.json run_local_plan
   [ "${status}" -eq 0 ]
   grep -qx "trust file: " "${STUB_LOG}"
+}
+
+@test "in a tracked run, the verify output is in the summary only when the record does not verify" {
+  run "${RECORD}" run plan
+  [ "${status}" -eq 0 ]
+  ! grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}" || false
+  echo 9 > "${MARKS}/verify-exit"
+  run "${RECORD}" run plan
+  grep -q "<summary>root: record verify</summary>" "${GITHUB_STEP_SUMMARY}"
 }

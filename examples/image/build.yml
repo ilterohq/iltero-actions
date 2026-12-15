@@ -150,7 +150,7 @@ jobs:
           name: image-scans
           path: ${{ steps.scan.outputs.scans-directory }}
           if-no-files-found: error
-      - uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+      - uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
 
       - uses: ilterohq/iltero-actions/record-image@0000000000000000000000000000000000000000 # v0.3.0
         with:

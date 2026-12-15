@@ -2,7 +2,7 @@
 # Iltero Actions - Scheduled checks
 # =============================================================================
 # Once a week, checks what the actions install on users' runners:
-#   - The Iltero CLI's dependencies (setup/cli-requirements.txt), against the
+#   - The Iltero CLI's dependencies (pins/cli-requirements.txt), against the
 #     public database of known vulnerabilities, with pip-audit.
 #   - The pinned Terraform version, against HashiCorp's newest release.
 # When a check finds something, or cannot run to the end, the workflow opens
@@ -60,7 +60,7 @@ jobs:
       - name: Audit the Iltero CLI's dependencies
         id: audit
         continue-on-error: true
-        run: pip-audit --strict --require-hashes --disable-pip -r setup/cli-requirements.txt
+        run: pip-audit --strict --require-hashes --disable-pip -r pins/cli-requirements.txt
 
       - name: Compare the Terraform pin with the newest release
         id: releases
@@ -85,7 +85,7 @@ jobs:
           fi
           body="$(cat "${RUNNER_TEMP}/releases.md")"
           if [[ "${AUDIT_OUTCOME}" != success ]]; then
-            body+=$'\n\n'"The dependency audit of setup/cli-requirements.txt did not pass (a finding or an audit error)."
+            body+=$'\n\n'"The dependency audit of pins/cli-requirements.txt did not pass (a finding or an audit error)."
           fi
           body+=$'\n\n'"See the run: ${RUN_URL}"
           delimiter="report-$(openssl rand -hex 16)"
