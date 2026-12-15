@@ -24,9 +24,9 @@ inputs:
   write-report:
     description: >-
       true or false. When true, the CLI writes a report of each unit's record for a person to read, as an HTML
-      page and as Markdown. The action uploads both as the artifact <artifact-name>-report and adds the Markdown
-      to the job summary. When the CLI does not write both files for a unit, the step fails at its end. When a unit
-      also failed to deploy, the step reports the deploy failure.
+      page and as Markdown. The action uploads both as the artifact <artifact-name>-report. When the CLI does not
+      write both files for a unit, the step fails at its end. When a unit also failed to deploy, the step reports the
+      deploy failure.
     required: false
     default: "true"
   store-records:
@@ -61,17 +61,6 @@ inputs:
     description: >-
       The number of days GitHub keeps the artifacts this action uploads, a whole number of 1 or more. When the
       input is empty, the repository's own artifact retention setting applies.
-    required: false
-    default: ""
-
-  operator-trust-file:
-    description: >-
-      The path of an operator trust file, which lists the signing keys of a self-hosted Iltero Platform. A relative
-      path is relative to project-directory. The action gives the file to the CLI, which reads it only when it
-      checks something that server signed, such as the assertion bundle of a tracked run. When the CLI refuses the
-      file, the step fails. The step stops before it runs the CLI when the path names no file or holds a control
-      character. When the input is empty, the action gives the CLI no operator trust file, even one the job set
-      some other way. Leave it empty for the hosted Iltero Platform.
     required: false
     default: ""
 
@@ -129,7 +118,6 @@ runs:
         REGISTRY_HOST: ${{ inputs.registry-host }}
         WRITE_REPORT: ${{ inputs.write-report }}
         STORE_RECORDS: ${{ inputs.store-records }}
-        OPERATOR_TRUST_FILE: ${{ inputs.operator-trust-file }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
       run: '"${GITHUB_ACTION_PATH}/../scripts/iac/deploy.sh" run "${ENVIRONMENT}"'
 

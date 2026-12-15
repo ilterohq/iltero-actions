@@ -66,3 +66,9 @@ setup() {
   [ "${status}" -eq 1 ]
   [ ! -s "${GITHUB_OUTPUT}" ]
 }
+
+@test "the shared helpers clear the operator trust file setting the job set" {
+  ILTERO_OPERATOR_TRUST_FILE=/elsewhere/operator.json run bash -c 'source "$1/scripts/lib/common.sh"; echo "set=${ILTERO_OPERATOR_TRUST_FILE+yes}"' _ "${REPO_ROOT}"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "set=" ]
+}

@@ -50,7 +50,6 @@ cmd_run() {
   [[ "${out}" == /* ]] || out="./${out}"
   [[ -d "${out}" ]] || die "The records directory '${given}' does not exist. Pass the records-directory output of the deploy or record-iac action."
   require_environment_name "${ENVIRONMENT:-}"
-  set_operator_trust_file
   # The run statement, which the server signs when a run ends, when the step
   # gives one. The CLI checks each unit's record against it.
   local statement statement_args=()
@@ -144,14 +143,19 @@ cmd_run() {
     built="built"
     [[ "${build}" -eq 0 ]] || built="build failed"
     echo "| ${name} | ${built} | ${verify} |" >> "${summary}"
-    local step
-    for step in build verify; do
-      [[ -f "${work}/${step}.txt" ]] || continue
-      append_details_block "${details}" "${name}: ${step}" "${work}/${step}.txt"
-    done
-    if [[ "${report}" == true && "${verify_ran}" == true ]]; then
-      write_report "${name}" "${bundles[0]}" "${reports}" "${details}" "${work}/report.txt" \
-        ${statement_args[@]+"${statement_args[@]}"} || [[ "${first_status}" -ne 0 ]] || first_status=1
+    if [[ "${verify_ran}" == true ]]; then
+      append_record_summary "${details}" "${name}" "${bundles[0]}" "${work}" ${statement_args[@]+"${statement_args[@]}"}
+      # A record that does not verify has a summary that says why. When no
+      # summary was shown, or the verify failed for another reason, only the
+      # verify's output says why.
+      [[ "${status}" -eq 0 || ("${status}" -eq "${RECORD_DOES_NOT_VERIFY_STATUS}" && -s "${work}/summary.md") ]] \
+        || append_details_block "${details}" "${name}: verify" "${work}/verify.txt"
+      [[ "${report}" != true ]] \
+        || write_report "${name}" "${bundles[0]}" "${reports}" "${work}/report.txt" \
+          ${statement_args[@]+"${statement_args[@]}"} || [[ "${first_status}" -ne 0 ]] || first_status=1
+    else
+      # With no bundle to summarize, the CLI's own output says why.
+      append_details_block "${details}" "${name}: build" "${work}/build.txt"
     fi
   done < "${units}"
 

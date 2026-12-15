@@ -4,7 +4,7 @@
 # unit's record requires a stage, used for both infrastructure as code (IaC)
 # changes and container images. Source this file after common.sh.
 
-# The exit code of `iltero record in-scope` and `iltero record verify` for a
+# The exit code of `iltero record scope` and `iltero record verify` for a
 # record that does not verify.
 readonly RECORD_DOES_NOT_VERIFY_STATUS=9
 
@@ -26,13 +26,13 @@ run_cli_logged() {
   return "${status}"
 }
 
-# The exit codes of `iltero record in-scope`: the stage is in the record's
+# The exit codes of `iltero record scope`: the stage is in the record's
 # scope, or out of it. Every other code is an error.
 readonly IN_SCOPE_STATUS=0
 readonly OUT_OF_SCOPE_STATUS=3
 # Prints "true" when STAGE is in the scope of the record of UNIT in OUT, and
 # "false" when it is not, as the CLI answers. Keeps the CLI's answer in
-# WORK/in-scope-STAGE.txt, and shows it on stderr with workflow commands
+# WORK/scope-STAGE.txt, and shows it on stderr with workflow commands
 # paused, so only "true" or "false" is printed on stdout. Exits with the CLI's
 # own code on any other answer.
 record_requires_stage() {
@@ -41,13 +41,28 @@ record_requires_stage() {
   local unit="$3"
   local stage="$4"
   local status=0
-  run_cli_logged "${work}/in-scope-${stage}.txt" record in-scope "${out}/units/${unit}" --stage="${stage}" >&2 \
+  run_cli_logged "${work}/scope-${stage}.txt" record scope "${out}/units/${unit}" --stage="${stage}" >&2 \
     || status=$?
   case "${status}" in
     "${IN_SCOPE_STATUS}") echo true ;;
     "${OUT_OF_SCOPE_STATUS}") echo false ;;
     *) exit_with_error "${status}" "The CLI could not say whether the record of unit '${unit}' requires the ${stage//_/-} stage. See the CLI's output in the log." ;;
   esac
+}
+
+# Verifies the record of UNIT in OUT, which the step has just written. Keeps the
+# CLI's output in WORK/verify.txt and shows it with workflow commands paused.
+# Returns the CLI's exit code. A record that does not verify cannot back any
+# result it holds, so the caller fails the step on any code other than 0. When
+# the stage failed too, the step ends with the record check's code.
+# Without a run statement, the CLI checks that the record of a tracked run
+# holds together; the statement the server signs when the run ends is checked
+# later.
+verify_written_record() {
+  local work="$1"
+  local out="$2"
+  local unit="$3"
+  run_cli_logged "${work}/verify.txt" record verify "${out}/units/${unit}"
 }
 
 # Prints the summary cell for a record the CLI could not verify or read, from
@@ -59,6 +74,56 @@ record_failure_result() {
   else
     echo "record unreadable"
   fi
+}
+
+# Appends to the file DETAILS the CLI's summary of the record of unit NAME at
+# TARGET, as the CLI wrote it, for the job summary or the pull request
+# comment. The CLI escapes all text from the record, so the action shows the
+# summary unchanged. ARGS are passed on to the CLI. Keeps the CLI's messages in
+# WORK/summary.txt. The action never cuts the summary: when it would make
+# DETAILS too long for the job summary, a line says that it is in the log, and
+# the log shows it. When the CLI writes no summary, a line says so, and
+# WORK/summary.md is removed, so a caller can tell from that file whether a
+# summary was shown. The summary is only shown: its exit code never decides the
+# step.
+append_record_summary() {
+  local details="$1"
+  local name="$2"
+  local target="$3"
+  local work="$4"
+  shift 4
+  local summary="${work}/summary.md" log="${work}/summary.txt" cli status=0
+  # The lookup returns on failure itself: callers may run this where bash
+  # ignores set -e.
+  cli="$(cli_path)" || return 1
+  "${cli}" record report "${target}" --summary "$@" > "${summary}" 2> "${log}" || status=$?
+  print_untrusted "${log}"
+  touch "${details}"
+  # A record that does not verify still has a summary, which says why.
+  if [[ ("${status}" -ne 0 && "${status}" -ne "${RECORD_DOES_NOT_VERIFY_STATUS}") || ! -s "${summary}" ]]; then
+    echo "::warning::The CLI wrote no summary of the record of unit '${name}'. See its output in the log."
+    printf '\nThe CLI wrote no summary of the record of unit %s. Its output in the log says why.\n' \
+      "$(markdown_escape "${name}")" >> "${details}"
+    rm -f "${summary}"
+    return 0
+  fi
+  [[ "${status}" -eq 0 ]] \
+    || echo "::warning::The record of unit '${name}' does not verify. Its summary says why."
+  # The summary ends with a line break, so nothing written after it joins its
+  # last line.
+  [[ -z "$(tail -c 1 "${summary}")" ]] || echo >> "${summary}"
+  # One more byte for the blank line before the summary.
+  if [[ $(($(wc -c < "${details}") + 1 + $(wc -c < "${summary}"))) -gt "${SUMMARY_DETAILS_MAX_BYTES}" ]]; then
+    echo "The summary of the record of unit '${name}':"
+    print_untrusted "${summary}"
+    printf '\nThe summary of the record of unit %s is too long for the job summary. It is in the log.\n' \
+      "$(markdown_escape "${name}")" >> "${details}"
+    return 0
+  fi
+  {
+    echo
+    cat "${summary}"
+  } >> "${details}"
 }
 
 # The exit code of `iltero scanners install` when a scanner, or the scanner
@@ -113,19 +178,6 @@ absolute_file_path() {
   local dir
   dir="$(cd -P -- "$(dirname -- "${path}")" > /dev/null && pwd -P)" || die "The ${input} input names a file the action cannot reach: '${path_value}'."
   echo "${dir}/$(basename -- "${path}")"
-}
-
-# Gives the CLI the operator trust file that the operator-trust-file input
-# names in OPERATOR_TRUST_FILE: the file that lists the signing keys of a
-# self-hosted Iltero server. The CLI reads it only when it checks something
-# that server signed. The input is the only source of the setting, so the
-# action clears one the job set some other way. Stops unless the input is
-# empty or names a file.
-set_operator_trust_file() {
-  unset ILTERO_OPERATOR_TRUST_FILE
-  [[ -n "${OPERATOR_TRUST_FILE:-}" ]] || return 0
-  ILTERO_OPERATOR_TRUST_FILE="$(absolute_file_path operator-trust-file "${OPERATOR_TRUST_FILE}")" || exit 1
-  export ILTERO_OPERATOR_TRUST_FILE
 }
 
 # The CLI options for the scanner-reports input, which

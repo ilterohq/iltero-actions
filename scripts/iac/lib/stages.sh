@@ -64,8 +64,8 @@ details_title() {
   local stage
   case "${step}" in
     state-check) echo "state check" ;;
-    in-scope-*)
-      stage="${step#in-scope-}"
+    scope-*)
+      stage="${step#scope-}"
       echo "is the ${stage//_/-} stage required?"
       ;;
     *) echo "${step//_/-}" ;;

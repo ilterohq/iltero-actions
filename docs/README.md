@@ -8,7 +8,8 @@
    with that release's version. Use the same release for every action.
 3. Replace the example values: branches, environments, deploy role and region.
 
-Run `setup` first in every job that uses an Iltero action, except `comment`. `setup` installs the Iltero CLI and its
+Run `setup` first in every job that uses an Iltero action, except `comment`. `setup` is the action at the repository
+root, so a step names it `ilterohq/iltero-actions@<sha>`, with no folder. It installs the Iltero CLI and its
 evaluator. `deploy` and `preview` install the infrastructure-as-code (IaC) tool themselves: the tool that their `tool`
 input names, at the version that their `tool-version` input names. `terraform` is the only supported tool, and the
 default. When `tool-version` is empty, they install the version the action pins for the tool: Terraform 1.17.3. They
@@ -41,15 +42,46 @@ the artifacts the action uploads: a whole number of 1 or more. When the input is
 retention setting applies. Any other value stops the step. `preview` keeps its records artifact for 30 days, and its
 comment artifact for 1 day.
 
+## Job summary
+
+`deploy`, `verify`, `record-iac`, `record-image` and `preview` write their results to the job summary, the page GitHub
+shows for each job. Below the results, they add the CLI's summary of each unit's record, as the CLI wrote it, from
+`iltero record report <record> --summary`. `verify` summarizes each unit's record bundle, and passes the run statement
+when `run-statement` is set. `preview` adds the same summaries to the pull request comment.
+
+- When the record does not verify, its summary says why. The [record check](#record-check) then fails the step.
+- When the CLI writes no summary, the job summary says so, and the step shows a warning.
+- When a summary is too long for the job summary, the job summary says so, and the log shows the whole summary.
+
+The summary never decides the step's result. When a unit has no record, or `verify` built no bundle for it, the job
+summary shows the CLI's output for that unit instead.
+
+## Record check
+
+`deploy`, `record-iac`, `record-image` and `preview` verify each record they write, with `iltero record verify`, right
+after the stage. They do this in tracked and local runs alike. The CLI confirms that the record is consistent with
+itself and with the files it cites. When the record does not verify, or the CLI cannot read it, the step fails with the
+CLI's exit code, also when the stage failed too, and the job summary shows the CLI's output under
+`<unit>: record verify`.
+
+- **`deploy`** verifies a unit's record after the unit's stages, and again after its post-verify stage. A unit whose
+  record fails the check counts as failed. When the check after the unit's stages fails, `deploy` deploys no later unit.
+  Any change it applied to the unit stays applied. The last column of the job summary's table, Record, reads
+  `verifies`, `none` when the unit has no record, `record does not verify`, `record unreadable`, or `not run`.
+- **`record-iac`** and **`record-image`**: the job summary's result reads `record does not verify` or
+  `record unreadable`.
+- **`preview`**: the unit's result in the job summary and the pull request comment reads `record does not verify` or
+  `record unreadable`.
+
 ## Pre-deploy stage
 
 The pre-deploy stage comes before the apply. Its check reads facts that only Iltero Platform holds, so only a project
 linked to Iltero Platform runs it. A project is not linked when `.iltero/config.yml` has no `platform` section.
 
-`deploy` always asks the CLI first, with `iltero record in-scope`, whether the unit's record from the plan stage
-requires the stage. `record-iac` asks first only in a project not linked to Iltero Platform. Before it answers, the CLI
-checks that the record is consistent with itself and with the files it cites. The job summary's details show the CLI's
-answer.
+`deploy` always asks the CLI first, with `iltero record scope`, whether the unit's record from the plan stage
+requires the stage. `record-iac` asks first in a project not linked to Iltero Platform, and in a linked project when its
+step gives no `plan` input. Before it answers, the CLI checks that the record is consistent with itself and with the
+files it cites. The log shows the CLI's answer.
 
 - **`deploy` in a linked project.** When the record requires the stage, `deploy` plans the unit again just before the
   check, against the current state and with the same input variables. It waits one second first when the plan stage's
@@ -58,15 +90,18 @@ answer.
   new plan, `deploy` stops before that unit's check and apply, and deploys no further unit. The job summary's Pre-deploy
   cell then reads `Terraform failed`. When the record does not require the stage, `deploy` runs no pre-deploy check, the
   job summary reads `not required`, and `deploy` goes on to the apply.
-- **`record-iac` in a linked project.** `record-iac` runs the pre-deploy check without asking the CLI first. When the
-  environment's policy leaves the stage out, Iltero Platform says so, and the unit's record agrees, the CLI checks
-  nothing, adds nothing to the record and exits 0. After a check that passes, `record-iac` therefore asks the CLI
-  whether the unit's record requires the stage. When it does not, the job summary reads `not required` instead of
-  `passed`. The `plan`, `saved-plan` and `replan` inputs are optional at this stage. `saved-plan` names the saved plan
-  file the job will apply, and `plan` names the plan rendered from it with `terraform show -json`. The CLI refuses a
-  file or plan other than the one the plan stage checked. `replan` names a new plan that the job makes just before the
-  check, with `terraform plan -out=FILE` and `terraform show -json FILE`. The job never applies it. A job that applies a
-  plan made in an earlier job must give all three. `examples/iac/tracked-own-terraform.yml` shows how.
+- **`record-iac` in a linked project.** The step needs the `plan` input when the unit's record requires the stage.
+  `plan` names the plan rendered with `terraform show -json` from the saved plan file the job will apply. When `plan` is
+  missing and the record requires the stage, `record-iac` stops before the check, with a message that asks for it.
+
+  `saved-plan` names the saved plan file the job will apply. The CLI refuses a file or plan other than the one the plan
+  stage checked. `replan` names a new plan that the job makes just before the check, with `terraform plan -out=FILE` and
+  `terraform show -json FILE`. The job never applies it. `saved-plan` and `replan` are optional the first time a job
+  that plans and applies runs. A re-run of that job needs all three inputs, and so does a job that applies a plan made
+  in an earlier job. Give all three in every run, as `examples/iac/tracked-own-terraform.yml` does.
+
+  When the environment's policy leaves the stage out, Iltero Platform says so, and the unit's record agrees, the CLI
+  checks nothing, adds nothing to the record and exits 0. The job summary then reads `not required` instead of `passed`.
 - **A project not linked to Iltero Platform.** Neither action runs the check. The CLI leaves the stage out of the
   record's scope there by itself. The job summary reads `not required`, and `deploy` goes on to the apply. `record-iac`
   stops when its step gives the `plan`, `saved-plan` or `replan` input at this stage.
@@ -155,8 +190,8 @@ post-deploy check read the state file, also after a unit fails. A unit whose pos
 `not run` in its Post-verify cell. When a unit failed, the step exits with that unit's code. When the post-verify
 stage also fails, the log shows both errors. At the plan stage, the CLI notes in the record which later stages the
 change requires. In a tracked run, Iltero Platform's settings decide; otherwise `.iltero/config.yml` does. `deploy`
-asks the CLI with `iltero record in-scope` whether the record requires the post-verify stage, and the job summary's
-details show the CLI's answer. When the CLI cannot answer for a unit, that unit's Post-verify cell reads
+asks the CLI with `iltero record scope` whether the record requires the post-verify stage, and the log shows the
+CLI's answer. When the CLI cannot answer for a unit, that unit's Post-verify cell reads
 `record does not verify` or `record unreadable`. `deploy` goes on with the other units, and the step then fails.
 
 For each such unit, `deploy` takes two readings of the deployed resources. A reading is a refresh-only plan,
@@ -169,9 +204,8 @@ only to finish the checks the plan stage left until after the apply. A unit that
 others. The step then fails.
 
 In a job that runs Terraform itself, give `record-iac` the same state file at `post_verify` as at `post_deploy`, with
-the input `state`. In a linked project, as at the pre-deploy stage, `record-iac` runs the post-verify check and then
-asks the CLI whether the unit's record requires the stage. When it does not, the CLI has checked nothing, and the
-job summary reads `not required`.
+the input `state`. In a linked project, `record-iac` runs the post-verify check and then asks the CLI whether the unit's
+record requires the stage. When it does not, the CLI has checked nothing, and the job summary reads `not required`.
 
 The readings can hold secret values, because Terraform does not mark every secret as sensitive. `deploy` does not upload
 them. Do not keep them. The record keeps no copy of them. In a tracked run it keeps a fingerprint of each; in a local
@@ -239,7 +273,7 @@ keeps it, and the reports list the image's vulnerabilities.
     scanners: grype
     registry-username: ${{ github.actor }}
     registry-password: ${{ secrets.GITHUB_TOKEN }}
-- uses: ilterohq/iltero-actions/setup@0000000000000000000000000000000000000000 # v0.3.0
+- uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
 - uses: ilterohq/iltero-actions/record-image@0000000000000000000000000000000000000000 # v0.3.0
   with:
     stage: plan
@@ -302,18 +336,12 @@ The readings of the workload can hold secret values, such as a container's envir
 
 ## Image record check
 
-In a local run, `record-image` verifies the unit's record after each stage, with `iltero record verify`. A local run is
-a run in a project not linked to Iltero Platform, or any run on a pull request. The CLI confirms that the record is
-consistent with itself and with the files it cites. This happens whenever the stage wrote the record, whatever the
-stage's result. The job summary's details show the CLI's output under `<unit>: record verify`. When the record
-verifies, the output ends with notes on the image's vulnerability scans, such as the age of the oldest vulnerability
-database, the age limit and who set it.
+In a local run, when the stage wrote the record, the job summary of `record-image` shows the output of the record check
+under `<unit>: record verify`, after the record's summary, also when the record verifies. The output then ends with
+notes on the image's vulnerability scans, such as the age of the oldest vulnerability database, the age limit and who
+set it.
 
-When the record does not verify, or the CLI cannot read it, the job summary reads `record does not verify` or
-`record unreadable`, and the step fails.
-
-In a tracked run, `record-image` does not verify the record. After the run ends, verify it with the `verify` action,
-giving the run statement in its `run-statement` input.
+To check the record of a tracked run against its run statement, use the `verify` action after the run ends.
 
 ## Verify records
 
@@ -333,16 +361,6 @@ writer vouches for it. The record does not verify when the statement lists it as
 example a statement of another run. The Verify cell then reads `does not verify`, and the step fails. When the input
 is empty, the action passes no run statement.
 
-## Self-hosted Iltero Platform
-
-A self-hosted Iltero Platform signs with its own keys. An operator trust file lists them, in the format that
-`iltero-schemas` defines. Give its path in the `operator-trust-file` input of `deploy`, `record-iac`, `record-image`
-and `verify`. A relative path is relative to `project-directory`. The action gives the file to the CLI, which trusts
-its keys beside Iltero's own. The CLI reads the file only when it checks something that server signed, such as the
-assertion bundle of a tracked run or a run statement. When the CLI refuses the file, the step fails. When the input is
-empty, the action gives the CLI no operator trust file, even one the job sets in `ILTERO_OPERATOR_TRUST_FILE`. A
-project that uses the hosted Iltero Platform needs no operator trust file.
-
 ## What a job needs
 
 - **`permissions: {}`** at the workflow level, and per-job permissions that grant only what the job needs.
@@ -355,8 +373,6 @@ project that uses the hosted Iltero Platform needs no operator trust file.
 - **`ILTERO_API_URL`**, the address of Iltero Platform, in a workflow that calls it. It is the only Iltero setting.
   It must be the same address as `platform.api_url` in `.iltero/config.yml`. Otherwise every CLI command that talks
   to Iltero Platform refuses to run. The job holds no Iltero secret.
-- **An operator trust file the CLI accepts**, in a job that sets `operator-trust-file`. The Iltero CLI's command
-  reference lists the rules, under "Operator trust file".
 - **Cloud credentials** in a job that sets `store-records: true`. The CLI keeps each record in the run's artifact
   store, the bucket that Iltero Platform names for the run, with the job's own credentials. On AWS, set them with
   `aws-actions/configure-aws-credentials` and OpenID Connect (OIDC) before the step. Grant the role only the
@@ -420,12 +436,14 @@ git ls-files -z -- '*.py' | xargs -0 -r python3 -I -m py_compile
 git ls-files -z | python3 -I scripts/find-nul-bytes.py
 find scripts -name '*.sh' -type f -print0 | xargs -0 -n1 bash -n
 bats -r tests/
+scripts/check-public-surface.sh
 npx -y markdownlint-cli2@0.23.2 README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md CODE_OF_CONDUCT.md \
   docs/*.md examples/*.md .github/*.md
 ```
 
-The Python lines check the syntax of every Python file and that no file holds a NUL byte. The `bash -n` line checks
-the syntax of every shell script under `scripts/`. CI also scans the repository for secrets with TruffleHog. It also
-runs the `setup`, `preview` and `record-iac` actions on a small Terraform project in `tests/e2e/stack`, which needs no
-cloud and is not linked to Iltero Platform. These two checks run only in CI. See [CONTRIBUTING.md](../CONTRIBUTING.md)
-for the pull request process.
+The Python lines check the syntax of every Python file and that no file holds a NUL byte. The `bash -n` line checks the
+syntax of every shell script under `scripts/`. `scripts/check-public-surface.sh` checks that no tracked file holds a
+credential, a personal path, a cloud account ID or a link to a gitignored path. CI also scans the repository for secrets
+with TruffleHog. It also runs the `setup`, `preview` and `record-iac` actions on a small Terraform project in
+`tests/e2e/stack`, which needs no cloud and is not linked to Iltero Platform. These two checks run only in CI. See
+[CONTRIBUTING.md](../CONTRIBUTING.md) for the pull request process.

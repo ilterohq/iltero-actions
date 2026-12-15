@@ -12,7 +12,7 @@ Report a security vulnerability in Iltero Actions privately, by email.
 
 ### How to Report
 
-Email **<security@iltero.io>** with:
+Email **<security@iltero.com>** with:
 
 - A description of the vulnerability
 - Steps to reproduce the issue
