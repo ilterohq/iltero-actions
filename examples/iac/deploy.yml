@@ -57,7 +57,7 @@ jobs:
           # When one apply can take more than an hour, set
           # cloud-session-seconds above the time it takes, and raise the role's
           # maximum session duration to match.
-          cloud-role: arn:aws:iam::111122223333:role/deploy
+          cloud-identity: arn:aws:iam::111122223333:role/deploy
           cloud-region: eu-west-1
       - name: Build and check the record packages
         if: always() && steps.deploy.outputs.records-directory != ''

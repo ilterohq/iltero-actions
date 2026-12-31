@@ -25,6 +25,22 @@ words. Pull request titles use the same format.
 - Never use `${{ }}` inside a `run:` block. Pass values through `env:`.
 - Grant permissions per job, and only what the job needs.
 
+### Adding a cloud, a tool or a scanner
+
+Code for one cloud, infrastructure-as-code (IaC) tool or image scanner sits in its own file, called an adapter. To
+support another one, add its adapter and tests:
+
+| To add | Create | Functions to define |
+| --- | --- | --- |
+| A cloud | `scripts/iac/clouds/<cloud>.sh` | Listed in `scripts/iac/lib/cloud-credentials.sh` |
+| An IaC tool | `scripts/iac/tools/<tool>/tool.sh` | Listed in `scripts/iac/lib/tool.sh` |
+| A Terraform provider in `preview` | `scripts/iac/tools/terraform/providers/<provider>.sh` | Described in `scripts/iac/tools/terraform/preview.sh` |
+| An image scanner in `scan-image` | `scripts/image/scanners/<scanner>.sh` | Listed in `scripts/image/scan.sh` |
+
+Add a tool to `SUPPORTED_TOOLS` in `scripts/iac/lib/tool.sh`. Add an image scanner to `SUPPORTED_SCANNERS` in
+`scripts/image/scan.sh` and to `SCANNERS` in `scripts/image/record.sh`, and the checksums of its release to
+`scripts/image/scanners/checksums.sha256`. An action stops when an adapter it loads lacks a required function.
+
 ### Moving the Iltero CLI pin
 
 The `setup` action installs the Iltero CLI and every package it needs from the Python Package Index (PyPI), at the

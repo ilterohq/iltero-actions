@@ -355,7 +355,7 @@ stage_call() {
   run "${RECORD}" run plan
   SAVED_PLAN="./tfplan" REPLAN="./plan.json" run "${RECORD}" run pre_deploy
   [ "${status}" -eq 1 ]
-  [[ "${output}" == *"The record of unit 'network' requires the pre-deploy stage, so this step requires the plan input. Give it the plan as JSON, made with 'terraform show -json' from the saved plan file this job will apply."* ]]
+  [[ "${output}" == *"The record of unit 'network' requires the pre-deploy stage, so this step requires the plan input. Give it the plan as JSON, made from the saved plan file this job will apply."* ]]
   ! stage_call pre_deploy || false
 }
 

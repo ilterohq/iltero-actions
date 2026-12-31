@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-rc.2] - 2026-12-31
+
+The `cloud-role` input of `deploy` is now `cloud-identity`, a name that fits any cloud. Its value stays the same: the
+Amazon Resource Name (ARN) of an AWS role. AWS is the only cloud `deploy` can sign in to. Rename the input in every
+workflow that sets it. Until you do, `deploy` stops before it changes anything.
+
+| Old name | New name |
+| --- | --- |
+| `cloud-role` | `cloud-identity` |
+
 ## [0.3.0-rc.1] - 2026-12-31
 
 The first release of the Iltero GitHub Actions, which run the Iltero CLI in a GitHub workflow. They plan, check, deploy

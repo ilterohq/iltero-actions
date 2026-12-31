@@ -47,26 +47,28 @@ readonly AWS_OTHER_CREDENTIAL_ENV=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_S
 readonly AWS_ROLE_PATTERN="^arn:(aws|aws-us-gov):iam::[${DIGITS}]{12}:role/[${LOWERCASE_LETTERS}${UPPERCASE_LETTERS}${DIGITS}_+=,.@/-]+$"
 readonly AWS_REGION_PATTERN="^[${LOWERCASE_LETTERS}]+(-[${LOWERCASE_LETTERS}]+)+-[${DIGITS}]+$"
 
-# Succeeds when ROLE names a role in AWS.
-aws_accepts_role() {
+# Succeeds when IDENTITY has the form of an identity in AWS.
+aws_accepts_identity() {
   [[ "$1" == arn:* ]]
 }
 
-# Stops unless deploy can sign in as ROLE in REGION for SESSION_SECONDS, which
-# may be empty, and the job has no other AWS credentials or region.
+# Stops unless deploy can sign in as ROLE in REGION, which AWS requires, for
+# SESSION_SECONDS, which may be empty, and the job has no other AWS credentials
+# or region.
 aws_check_sign_in() {
   local role="$1"
   local region="$2"
   local session_seconds="$3"
   local partition name
   [[ "${role}" =~ ${AWS_ROLE_PATTERN} ]] \
-    || die "The cloud-role input must be the Amazon Resource Name (ARN) of a role, as AWS shows it. It is '${role}'. The action signs in only to the commercial AWS regions and AWS GovCloud (US). For a role elsewhere, leave cloud-role, cloud-region and cloud-session-seconds empty, and sign in with aws-actions/configure-aws-credentials before the deploy step."
+    || die "The cloud-identity input must be the Amazon Resource Name (ARN) of a role, as AWS shows it. It is '${role}'. The action signs in only to the commercial AWS regions and AWS GovCloud (US). For a role elsewhere, leave cloud-identity, cloud-region and cloud-session-seconds empty, and sign in with aws-actions/configure-aws-credentials before the deploy step."
   partition="${BASH_REMATCH[1]}"
+  [[ -n "${region}" ]] || die "On AWS, the cloud-identity input requires the cloud-region input. Set cloud-region too."
   [[ "${region}" =~ ${AWS_REGION_PATTERN} ]] \
     || die "The cloud-region input must be an AWS region, such as eu-west-1. It is '${region}'."
   case "${region}" in
     cn-* | *-iso*-* | eusc-*)
-      die "The action cannot sign in to the region '${region}' itself. Leave cloud-role, cloud-region and cloud-session-seconds empty, and sign in with aws-actions/configure-aws-credentials before the deploy step." ;;
+      die "The action cannot sign in to the region '${region}' itself. Leave cloud-identity, cloud-region and cloud-session-seconds empty, and sign in with aws-actions/configure-aws-credentials before the deploy step." ;;
     us-gov-*) [[ "${partition}" == aws-us-gov ]] || die "The role '${role}' is not in AWS GovCloud (US), but the region '${region}' is." ;;
     *) [[ "${partition}" == aws ]] || die "The role '${role}' is in AWS GovCloud (US), but the region '${region}' is not." ;;
   esac
@@ -77,7 +79,7 @@ aws_check_sign_in() {
   fi
   for name in "${AWS_OTHER_CREDENTIAL_ENV[@]}"; do
     [[ -z "${!name:-}" ]] \
-      || die "The job already has AWS credentials (${name} is set), and the cloud-role input is set too. Use one of them: remove the step that sets the credentials, or leave cloud-role, cloud-region and cloud-session-seconds empty."
+      || die "The job already has AWS credentials (${name} is set), and the cloud-identity input is set too. Use one of them: remove the step that sets the credentials, or leave cloud-identity, cloud-region and cloud-session-seconds empty."
   done
   for name in AWS_REGION AWS_DEFAULT_REGION; do
     [[ -z "${!name:-}" || "${!name}" == "${region}" ]] \

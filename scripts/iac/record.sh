@@ -1,8 +1,9 @@
 #!/bin/bash
 #
-# Records one stage of one unit's change, inside the job that runs Terraform.
-# The job runs Terraform itself; this script reads the files it wrote and runs
-# the CLI's check of that stage. It runs no Terraform.
+# Records one stage of one unit's change, inside the job that runs the
+# infrastructure-as-code (IaC) tool. The job runs the tool itself; this script
+# reads the files it wrote and runs the CLI's check of that stage. It never
+# runs the tool.
 #
 # Usage:
 #   iac/record.sh check STAGE    Refuse untrusted events and pull request review events, and on
@@ -26,22 +27,21 @@
 # plan stage's record from it. When pre_deploy runs in a different job from
 # plan, that job needs the plan job's records directory. That job also gives
 # SAVED_PLAN, the saved plan file it will apply, PLAN, the plan rendered from
-# it with `terraform show -json`, and REPLAN, a second plan made just before the
-# apply.
+# it as JSON, and REPLAN, a second plan made just before the apply.
 #
 # Environment:
 #   ENVIRONMENT                The environment the change deploys to.
 #   UNIT                       The unit's name, as `iltero units list` prints it.
-#   PLAN                       The saved plan as JSON, from `terraform show -json`.
-#   SAVED_PLAN                 The saved plan file, from `terraform plan -out`.
+#   PLAN                       The saved plan as JSON.
+#   SAVED_PLAN                 The saved plan file, as the tool wrote it.
 #   REPLAN                     Pre-deploy only. A second plan as JSON, made in the job that applies, just before the
 #                              apply. It is never applied.
 #   SCANNER_REPORTS            Plan only. Scan reports of the plan as JSON (PLAN), one per line: the scanner's
 #                              name, a space, the report's path.
-#   APPLY_LOG                  The output of `terraform apply -json`.
-#   STATE                      The state after the apply, from `terraform show -json`. Post-verify
-#                              takes the same file as post-deploy.
-#   STATE_UNREADABLE           true or false. True: Terraform could not read the state after the apply.
+#   APPLY_LOG                  The tool's JSON log of the apply.
+#   STATE                      The state after the apply, as JSON. Post-verify takes the same file as
+#                              post-deploy.
+#   STATE_UNREADABLE           true or false. True: the tool could not read the state after the apply.
 #   REFRESH_ONLY_PLANS         Two refresh-only plans as JSON, one path per line, in the order
 #                              they were taken: two readings of the deployed resources.
 #   RECORDS_DIRECTORY          Where the CLI keeps the records. Empty: a directory for the environment
@@ -126,7 +126,7 @@ record_event() {
       require_file plan "${PLAN:-}"
       require_file saved-plan "${SAVED_PLAN:-}"
       add_scanner_report_options "${SCANNER_REPORTS:-}" "${SCANNERS[@]}"
-      # The state check reads the job's own TF_DATA_DIR when it is set.
+      # The state check reads the job's own settings of the tool.
       local status=0
       state_check "${dir}" "${work}" || status=$?
       if [[ "${status}" -ne 0 ]]; then
@@ -161,7 +161,7 @@ record_event() {
       require_file plan "${PLAN:-}"
       require_file saved-plan "${SAVED_PLAN:-}"
       require_file apply-log "${APPLY_LOG:-}"
-      # The apply is recorded also when Terraform could not read the state
+      # The apply is recorded also when the tool could not read the state
       # after it: the record then holds the apply log alone.
       local state_args=()
       if [[ "${STATE_UNREADABLE}" == true ]]; then
@@ -279,7 +279,7 @@ cmd_run() {
       # The stage needs the plan only when the unit's record requires it.
       required="$(record_requires_stage "${work}" "${out}" "${UNIT}" pre_deploy)" || { status=$?; error_shown=record; }
       [[ "${required}" != true ]] \
-        || die "The record of unit '${UNIT}' requires the pre-deploy stage, so this step requires the plan input. Give it the plan as JSON, made with 'terraform show -json' from the saved plan file this job will apply."
+        || die "The record of unit '${UNIT}' requires the pre-deploy stage, so this step requires the plan input. Give it the plan as JSON, made from the saved plan file this job will apply."
     fi
   fi
   if [[ "${status}" -ne 0 ]]; then

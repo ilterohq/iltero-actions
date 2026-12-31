@@ -2,7 +2,7 @@
 #
 # Installs the Iltero CLI, which the other actions use. The CLI's package holds
 # its evaluator, the program that runs the assertions. The deploy and preview
-# actions install the Terraform they run themselves.
+# actions install the IaC tool they run themselves.
 #
 # Usage:
 #   setup.sh check    Refuse untrusted events and unsupported runners.
