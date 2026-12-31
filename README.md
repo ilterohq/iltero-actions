@@ -71,6 +71,14 @@ each scanned image (its manifest), and the number of packages of each type that 
 Copy a workflow from [`examples/`](examples/README.md) to start. See [`docs/README.md`](docs/README.md) for what a job
 needs and how to run the checks.
 
+## Documentation
+
+The full documentation is at [docs.iltero.com/actions](https://docs.iltero.com/actions). It includes:
+
+- [What are Iltero Actions?](https://docs.iltero.com/actions/what-are-iltero-actions)
+- [Choose your first workflow](https://docs.iltero.com/actions/quick-start)
+- [Troubleshooting](https://docs.iltero.com/actions/reference/troubleshooting)
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues as described in [SECURITY.md](SECURITY.md).
