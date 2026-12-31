@@ -139,11 +139,11 @@ gh workflow run release.yml --ref main -f version=v0.3.0
 
 The workflow publishes nothing until every step passes:
 
-1. It checks that the run is on `main`, that the version has the form `vX.Y.Z`, that no tag for that version exists,
-   that `CHANGELOG.md` has a section for it, and that the version of Open Policy Agent (OPA), the tool that evaluates
-   policies, has been public for at least 14 days. To release sooner, for example to ship a security fix, add
-   `-f skip_opa_waiting_period=true` to the `gh workflow run` command. The run then shows a warning that the wait was
-   skipped.
+1. It checks that the run is on `main`, that the version has the form `vX.Y.Z`, with an optional suffix such as
+   `-rc.1`, that no tag for that version exists, that `CHANGELOG.md` has a section for it, and that the version of Open
+   Policy Agent (OPA), the tool that evaluates policies, has been public for at least 14 days. To release sooner, for
+   example to ship a security fix, add `-f skip_opa_waiting_period=true` to the `gh workflow run` command. The run then
+   shows a warning that the wait was skipped.
 2. It runs CI on the commit being released.
 3. It creates the version's tag at that commit, then the GitHub release on that tag, with the version's
    `CHANGELOG.md` section as its notes. A version with a suffix, such as `v0.3.0-rc.1`, is published as a pre-release.

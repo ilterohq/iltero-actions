@@ -180,9 +180,9 @@ jobs:
       # change both the release and the digest here: Docker goes by the digest.
       # Dependabot does not update them.
       - name: Scan for secrets with TruffleHog
-        uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
-          version: 3.100.2@sha256:95a65156437eb1a8c5504806f2cea2052a2d0ca08d105a44eae22017fe979332
+          version: 3.101.0@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf
           extra_args: --only-verified
 
       # Checks the workflows, the composite actions and the reference workflows
