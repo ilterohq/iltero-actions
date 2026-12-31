@@ -18,9 +18,8 @@ download_checked() {
   mv "${partial}" "${destination}"
 }
 
-# Prints the platform name of this runner, as Terraform's releases name it,
-# or stops on an unsupported runner. Only Linux runners on x64 or ARM64 are
-# supported.
+# Prints the platform name of this runner, linux_amd64 or linux_arm64, or stops
+# on an unsupported runner. Only Linux runners on x64 or ARM64 are supported.
 runner_platform() {
   [[ "${RUNNER_OS:-}" == "Linux" ]] || die "Unsupported runner OS '${RUNNER_OS:-}'. Use a Linux runner."
   case "${RUNNER_ARCH:-}" in

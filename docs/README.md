@@ -484,13 +484,13 @@ and the step fails. When the input is empty, the action passes no run statement.
   any stage, in a project linked to Iltero Platform. On `pull_request` events, `record-iac` and `record-image` check
   locally and need none. `verify` never needs it. The Iltero CLI requests the job's GitHub identity token itself. A
   job that signs in to AWS with that token needs the permission too, also in a project not linked to Iltero Platform.
-  That includes `deploy` with `cloud-role` set.
+  That includes `deploy` with `cloud-identity` set.
 - **`ILTERO_API_URL`**, the address of Iltero Platform, in a workflow that calls it. In a project linked to Iltero
   Platform, a workflow that runs `verify` needs it too. It is the only Iltero setting. It must be the same address as
   `platform.api_url` in `.iltero/config.yml`. Otherwise every CLI command that talks to Iltero Platform refuses to run.
   The job holds no Iltero secret.
 - **Cloud credentials** in a job that runs Terraform against a cloud, or that sets `store-records: true`. In a `deploy`
-  job on AWS, set `cloud-role` and `cloud-region`, as [Sign in to AWS with deploy](#sign-in-to-aws-with-deploy)
+  job on AWS, set `cloud-identity` and `cloud-region`, as [Sign in to AWS with deploy](#sign-in-to-aws-with-deploy)
   explains. In any other job on AWS, run `aws-actions/configure-aws-credentials` before the step that needs the
   credentials.
 - **Access to the run's artifact store** in a job that sets `store-records: true`. The store is the bucket that Iltero
@@ -570,14 +570,14 @@ results can differ.
 
 ### Sign in to AWS with deploy
 
-`deploy` signs in to AWS with the job's GitHub identity token when `cloud-role` is set. The role's trust
+`deploy` signs in to AWS with the job's GitHub identity token when `cloud-identity` is set. The role's trust
 policy, the AWS setting that says who may sign in as the role, must accept that token, as it must for
 `aws-actions/configure-aws-credentials`. These inputs control the sign-in:
 
 | Input | Meaning |
 | --- | --- |
-| `cloud-role` | The ARN of the role to sign in as. When it is empty, `deploy` uses the AWS credentials the job already has. |
-| `cloud-region` | The AWS region, such as `eu-west-1`. Required with `cloud-role`. |
+| `cloud-identity` | The ARN of the role to sign in as. When it is empty, `deploy` uses the AWS credentials the job already has. |
+| `cloud-region` | The AWS region, such as `eu-west-1`. Required with `cloud-identity`. |
 | `cloud-session-seconds` | How long each sign-in lasts: a whole number of seconds from 900 to 43200. When it is empty, a sign-in lasts 3600 seconds, one hour. |
 
 This job deploys to production with the role `deploy`:
@@ -594,18 +594,18 @@ steps:
   - uses: ilterohq/iltero-actions/deploy@0000000000000000000000000000000000000000 # v0.3.0
     with:
       environment: production
-      cloud-role: arn:aws:iam::111122223333:role/deploy
+      cloud-identity: arn:aws:iam::111122223333:role/deploy
       cloud-region: eu-west-1
 ```
 
 - **Use one source of credentials.** Remove the `aws-actions/configure-aws-credentials` step from the job. `deploy`
-  stops when `cloud-role` is set and the job already has AWS credentials or a profile, or sets another region.
+  stops when `cloud-identity` is set and the job already has AWS credentials or a profile, or sets another region.
 - **Later steps have no AWS credentials.** `deploy` does not pass its credentials to other steps. When a later step
   needs AWS, run `aws-actions/configure-aws-credentials` after `deploy`.
 - **Long deployments.** `deploy` signs in again before each unit's apply, so a job with several units can run longer
   than one session. Each apply must finish within one session. Set `cloud-session-seconds` above the time your
   slowest apply takes, and raise the role's maximum session duration in AWS to at least that value.
-- **Regions.** `cloud-role` works in the commercial AWS regions and in AWS GovCloud (US). Anywhere else, such as AWS
+- **Regions.** `cloud-identity` works in the commercial AWS regions and in AWS GovCloud (US). Anywhere else, such as AWS
   China, leave the three inputs empty and run `aws-actions/configure-aws-credentials` before `deploy`.
 
 When `deploy` cannot sign in before a unit's apply, it does not apply that unit or any later unit. The job summary reads

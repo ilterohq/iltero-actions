@@ -5,52 +5,50 @@
 # that skip every credential check. Every cloud's mock credentials
 # (clouds/<cloud>.sh) are always set, even for a provider that only a module
 # configures, so Terraform never looks for real ones. Add a Terraform
-# provider by adding a function named terraform_preview_provider_<name>. It
-# takes the unit directory, and prints an override block for each block of that
-# provider in the unit, aliased blocks included. Sourced by tool.sh.
+# provider by adding providers/<name>.sh, which defines a function named
+# terraform_preview_provider_<name>. The function takes the unit's folder, and
+# prints an override block for each block of that provider in the unit, aliased
+# blocks included. Sourced by tool.sh.
 
 # The override file the action adds to a unit while it plans it.
 readonly TERRAFORM_OVERRIDE_FILE="zzz_iltero_preview_override.tf"
 # The form of an alias the override file can name: a letter or underscore,
 # then letters, digits, underscores and dashes. Terraform's names take the
-# same form.
+# same form. Read by the files in providers/.
+# shellcheck disable=SC2034
 readonly TERRAFORM_PROVIDER_ALIAS_PATTERN='^[A-Za-z_][A-Za-z0-9_-]*$'
 
-terraform_preview_provider_aws() {
-  local dir="$1"
-  local alias assumes_role
-  while read -r assumes_role alias; do
-    [[ -z "${alias}" || "${alias}" =~ ${TERRAFORM_PROVIDER_ALIAS_PATTERN} ]] || {
-      echo "The preview cannot use the alias '${alias}' of an AWS provider block. Start the alias with a letter or an underscore, and use only letters, digits, underscores and dashes." >&2
-      return 1
-    }
-    echo 'provider "aws" {'
-    [[ -z "${alias}" ]] || echo "  alias = \"${alias}\""
-    echo '  skip_credentials_validation = true'
-    echo '  skip_requesting_account_id  = true'
-    echo '  skip_metadata_api_check     = true'
-    # An empty assume_role block replaces the block's own, so no role is
-    # assumed. It is added only to a block that assumes a role.
-    [[ "${assumes_role}" != true ]] || echo '  assume_role {}'
-    echo '}'
-  done < <(terraform_provider_blocks "${dir}" aws)
+# Loads each provider's file, and checks that it defines its function.
+terraform_load_preview_providers() {
+  local folder file name
+  folder="$(cd -- "$(dirname "${BASH_SOURCE[0]}")/providers" > /dev/null && pwd)" \
+    || die "The files of Terraform's providers are missing."
+  for file in "${folder}"/*.sh; do
+    [[ -f "${file}" ]] || die "No provider file found in ${folder}."
+    # shellcheck source=/dev/null
+    source "${file}"
+    name="$(basename "${file}" .sh)"
+    declare -F "terraform_preview_provider_${name}" > /dev/null \
+      || die "The file of Terraform's provider '${name}' does not define terraform_preview_provider_${name}."
+  done
 }
+terraform_load_preview_providers
 
 # Prints one line for each block of provider NAME in the .tf files of the unit
-# in DIR. The line starts with true when the block assumes a role, and false
-# when it does not. A space and the block's alias follow. The default block has
-# no alias, so its line ends after the space.
+# in DIR. The line starts with true when the block holds a nested block named
+# NESTED, and false when it does not. A space and the block's alias follow. The
+# default block has no alias, so its line ends after the space.
 terraform_provider_blocks() {
-  local dir="$1" name="$2"
+  local dir="$1" name="$2" nested="$3"
   local files=("${dir}"/*.tf)
   [[ -e "${files[0]}" ]] || return 0
   # The parser skips lines that hold only a comment. It reads each provider
   # block within one file, so a block never runs on into the next file.
-  awk -v name="${name}" '
+  awk -v name="${name}" -v nested="${nested}" '
     FNR == 1 { inside = 0 }
     /^[[:space:]]*(#|\/\/)/ { next }
     !inside && $0 ~ "^[[:space:]]*provider[[:space:]]+\"" name "\"[[:space:]]*[{]" {
-      inside = 1; depth = 0; alias = ""; role = "false"
+      inside = 1; depth = 0; alias = ""; found_nested = "false"
     }
     inside {
       line = $0
@@ -63,9 +61,9 @@ terraform_provider_blocks() {
         sub(/"$/, "", found)
         alias = found
       }
-      if (line ~ /(^|[[:space:]{])assume_role[[:space:]]*[{]/) role = "true"
+      if (line ~ "(^|[[:space:]{])" nested "[[:space:]]*[{]") found_nested = "true"
       depth += gsub(/[{]/, "{", line) - gsub(/[}]/, "}", line)
-      if (depth <= 0) { print role " " alias; inside = 0 }
+      if (depth <= 0) { print found_nested " " alias; inside = 0 }
     }
   ' "${files[@]}"
 }
@@ -84,8 +82,8 @@ terraform_configured_providers() {
 }
 
 # Prints the override file for a unit: a local backend, so planning reads and
-# writes no remote state, and each provider's adapter block. Fails when a
-# provider has no adapter.
+# writes no remote state, and each provider's override blocks. Fails when
+# a provider has no file in providers/.
 terraform_preview_override() {
   local dir="$1"
   local provider

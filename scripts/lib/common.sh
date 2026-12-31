@@ -23,7 +23,7 @@ unset ILTERO_OPA_PATH
 shopt -u patsub_replacement 2> /dev/null || true
 
 # The folder under the runner's temporary directory where `setup` installs the
-# CLI, and where deploy and preview install Terraform. Every action finds the
+# CLI, and where deploy and preview install the IaC tool. Every action finds the
 # tools here, by absolute path.
 readonly ILTERO_TOOLS_DIRECTORY_NAME="iltero-tools"
 # The scanner folder, inside the tools folder, where the CLI keeps the
@@ -324,7 +324,7 @@ append_details_block() {
 }
 
 # Turns workflow commands off until resume_commands, so a line of tool output
-# cannot act as a workflow command. Terraform's output and the output of the
+# cannot act as a workflow command. The IaC tool's output and the output of the
 # CLI's checks and of `run close` print with commands off. The CLI commands
 # `environment detect` and `config show` print with them on: the CLI escapes
 # the text they print, and masks secret values.

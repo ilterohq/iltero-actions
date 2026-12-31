@@ -34,6 +34,25 @@ readonly SCANNER_ADAPTER_DIRECTORY
 readonly SCANNER_CHECKSUMS="${SCANNER_ADAPTER_DIRECTORY}/checksums.sha256"
 # The scanners scan-image can run. Each has an adapter in scanners/.
 readonly SUPPORTED_SCANNERS=(grype trivy)
+# The functions every adapter defines, each as <scanner>_<name>, so only
+# the list above names a scanner. PROGRAM is the installed scanner, WORK the
+# folder it runs in, and LOG the file that keeps its messages.
+#   archive PLATFORM              Print the name of the release archive.
+#   release_url ARCHIVE           Print the address to download ARCHIVE from.
+#   version                       Print the version the scanner must report.
+#   print_version PROGRAM WORK LOG
+#                                 Print the scanner's version into LOG.
+#   update_database PROGRAM DATABASE WORK LOG
+#                                 Download the vulnerability database.
+#   keep_database_files DATABASE SCANS
+#                                 Keep the files that describe the database.
+#                                 Set VULNERABILITY_DATABASE_METADATA and
+#                                 JAVA_DATABASE_METADATA to those it has.
+#   scan PROGRAM DATABASE FOLDER NAME SCANS LOG
+#                                 Scan one platform's image. Add the report to
+#                                 SCANNER_REPORT_LINES, and a package list,
+#                                 when it writes one, to PACKAGE_LIST_PATHS.
+readonly SCANNER_INTERFACE_FUNCTIONS=(archive release_url version print_version update_database keep_database_files scan)
 # The folder, in the runner's temporary folder, that holds one folder for
 # each image the job scans.
 readonly SCAN_FOLDER_NAME="iltero-image-scan"
@@ -138,10 +157,15 @@ cmd_check() {
   mkdir -p "${folder}"
 }
 
-# Sources the adapter of SCANNER.
+# Loads the adapter of SCANNER, and checks that it defines the whole interface.
 load_scanner() {
+  local scanner="$1" name
   # shellcheck source=/dev/null
-  source "${SCANNER_ADAPTER_DIRECTORY}/$1.sh"
+  source "${SCANNER_ADAPTER_DIRECTORY}/${scanner}.sh"
+  for name in "${SCANNER_INTERFACE_FUNCTIONS[@]}"; do
+    declare -F "${scanner}_${name}" > /dev/null \
+      || die "The adapter of the scanner '${scanner}' does not define ${scanner}_${name}."
+  done
 }
 
 # Prints the pinned SHA-256 of ARCHIVE, or stops when it is not pinned.

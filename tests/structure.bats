@@ -235,6 +235,58 @@ TERRAFORM_CHECKSUMS="${REPO_ROOT}/scripts/iac/tools/terraform/checksums.sha256"
   [ "${status}" -eq 0 ]
 }
 
+# Runs COMMANDS, which load an adapter, and expects them to stop with MESSAGE.
+refuses_adapter() {
+  local commands="$1" message="$2"
+  run bash -c "${commands}"
+  [ "${status}" -eq 1 ] || { echo "${output}"; false; }
+  [[ "${output}" == *"${message}"* ]] || { echo "${output}"; false; }
+}
+
+@test "a cloud adapter that signs in but misses part of the interface is refused" {
+  local copy="${BATS_TEST_TMPDIR}/scripts" name
+  for name in accepts_identity check_sign_in sign_in; do
+    rm -rf "${copy}"
+    cp -R "${REPO_ROOT}/scripts" "${copy}"
+    sed -i "/^aws_${name}() {/,/^}/d" "${copy}/iac/clouds/aws.sh"
+    refuses_adapter "source '${copy}/lib/common.sh'; source '${copy}/iac/lib/cloud-credentials.sh'" \
+      "The adapter of the cloud 'aws' does not define aws_${name}."
+  done
+}
+
+@test "a file of a Terraform provider that does not define its function is refused" {
+  local copy="${BATS_TEST_TMPDIR}/scripts"
+  cp -R "${REPO_ROOT}/scripts" "${copy}"
+  : > "${copy}/iac/tools/terraform/providers/example.sh"
+  refuses_adapter "source '${copy}/lib/common.sh'; source '${copy}/iac/lib/tool.sh'; load_tool terraform" \
+    "The file of Terraform's provider 'example' does not define terraform_preview_provider_example."
+}
+
+@test "every image scanner's adapter is supported, and every supported scanner has an adapter that defines the whole interface" {
+  local adapters supported scanner copy="${BATS_TEST_TMPDIR}/scripts"
+  adapters="$(cd "${REPO_ROOT}/scripts/image/scanners" && ls -- *.sh | sed 's/\.sh$//' | sort | paste -sd' ' -)"
+  supported="$(bash -c "source '${REPO_ROOT}/scripts/image/scan.sh'; printf '%s\\n' \"\${SUPPORTED_SCANNERS[@]}\" | sort | paste -sd' ' -")"
+  [ "${adapters}" = "${supported}" ]
+  for scanner in ${supported}; do
+    run bash -c "source '${REPO_ROOT}/scripts/image/scan.sh'; load_scanner '${scanner}'"
+    [ "${status}" -eq 0 ] || { echo "${scanner}: ${output}"; false; }
+  done
+  cp -R "${REPO_ROOT}/scripts" "${copy}"
+  sed -i '/^grype_scan() {/,/^}/d' "${copy}/image/scanners/grype.sh"
+  refuses_adapter "source '${copy}/image/scan.sh'; load_scanner grype" "The adapter of the scanner 'grype' does not define grype_scan."
+}
+
+@test "the shared scripts name no cloud and no IaC tool: only the adapters do" {
+  # The list of supported tools, and the examples of an adapter's private
+  # prefix, are the only places outside the adapters.
+  cd "${REPO_ROOT}/scripts"
+  # The search works: it finds the adapters themselves.
+  grep -rqEi '(^|[^a-z])aws([^a-z]|$)' iac/clouds
+  run bash -c "grep -rnEi '(^|[^a-z])(aws|amazon|azure|gcp|google|terraform|tofu)([^a-z]|$)' --include='*.sh' --include='*.py' \
+    iac image lib setup.sh close.sh | grep -vE '^iac/(clouds|tools)/|SUPPORTED_TOOLS=|for example (terraform_ and TERRAFORM_|aws_ and AWS_)|# example aws_ and AWS_'"
+  [ -z "${output}" ] || { echo "${output}"; false; }
+}
+
 @test "Terraform's default version is the newest one pinned, and the docs name it" {
   local default newest
   default="$(sed -n 's/^readonly TOOL_DEFAULT_VERSION="\(.*\)"$/\1/p' "${REPO_ROOT}/scripts/iac/tools/terraform/tool.sh")"

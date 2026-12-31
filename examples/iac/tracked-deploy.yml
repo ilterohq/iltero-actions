@@ -62,7 +62,7 @@ jobs:
           # When one apply can take more than an hour, set
           # cloud-session-seconds above the time it takes, and raise the role's
           # maximum session duration to match.
-          cloud-role: arn:aws:iam::111122223333:role/iltero-deploy-staging
+          cloud-identity: arn:aws:iam::111122223333:role/iltero-deploy-staging
           cloud-region: eu-west-1
           # Set when the stack uses private modules from Iltero's module registry. The registry accepts the
           # job's GitHub identity token from a repository bound to an Iltero organization.
@@ -118,7 +118,7 @@ jobs:
           # When one apply can take more than an hour, set
           # cloud-session-seconds above the time it takes, and raise the role's
           # maximum session duration to match.
-          cloud-role: arn:aws:iam::111122223333:role/iltero-deploy-production
+          cloud-identity: arn:aws:iam::111122223333:role/iltero-deploy-production
           cloud-region: eu-west-1
           # Set when the stack uses private modules from Iltero's module registry. The registry accepts the
           # job's GitHub identity token from a repository bound to an Iltero organization.

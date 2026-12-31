@@ -993,11 +993,11 @@ step_named() {
   done
 }
 
-@test "the deploy action's workflows give it the cloud role and region, and set no other AWS credentials" {
+@test "the deploy action's workflows give it the cloud identity and region, and set no other AWS credentials" {
   local file
   for file in iac/deploy.yml iac/tracked-deploy.yml; do
     file="${REPO_ROOT}/examples/${file}"
-    [ "$(grep -c 'iltero-actions/deploy@' "${file}")" -eq "$(grep -c '^          cloud-role: arn:' "${file}")" ]
+    [ "$(grep -c 'iltero-actions/deploy@' "${file}")" -eq "$(grep -c '^          cloud-identity: arn:' "${file}")" ]
     [ "$(grep -c 'iltero-actions/deploy@' "${file}")" -eq "$(grep -c '^          cloud-region: ' "${file}")" ]
     ! grep -q 'configure-aws-credentials@' "${file}" || false
   done

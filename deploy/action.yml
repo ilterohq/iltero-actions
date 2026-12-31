@@ -18,27 +18,28 @@ inputs:
     description: The project's directory, relative to the repository root.
     required: false
     default: "."
-  cloud-role:
+  cloud-identity:
     description: >-
-      The cloud role the action signs in as, with the job's GitHub identity token. On Amazon Web Services (AWS), give
-      the role's Amazon Resource Name (ARN), the value you would give aws-actions/configure-aws-credentials as
-      role-to-assume. Set cloud-region too, and add id-token: write to the job's permissions. Remove any step that sets
-      AWS credentials for the job: the action stops when it finds both. The action signs in again before and after each
-      unit's apply, so a job with several units can run longer than one session. Later steps in the job do not get
-      these credentials. When it is empty, the action uses the cloud credentials the job already has.
+      The identity in your cloud that the action signs in as, with the job's GitHub identity token. The action can sign
+      in to Amazon Web Services (AWS) only: give a role's Amazon Resource Name (ARN), the value you would give
+      aws-actions/configure-aws-credentials as role-to-assume. Set cloud-region too, and add id-token: write to the
+      job's permissions. Remove any step that sets cloud credentials for the job: the action stops when it finds both.
+      The action signs in again before and after each unit's apply, so a job with several units can run longer than one
+      session. Later steps in the job do not get these credentials. When it is empty, the action uses the cloud
+      credentials the job already has.
     required: false
     default: ""
   cloud-region:
     description: >-
       The cloud region to sign in to, such as eu-west-1. The infrastructure-as-code (IaC) tool uses it too. Required
-      with cloud-role. Leave it empty when cloud-role is empty.
+      when cloud-identity is an AWS role. Leave it empty when cloud-identity is empty.
     required: false
     default: ""
   cloud-session-seconds:
     description: >-
       How long each sign-in lasts, in seconds. Each apply must finish within one session, so set it above the time the
       slowest apply takes. On AWS, give a whole number from 900 to 43200, no more than the role's maximum session
-      duration. When it is empty, a sign-in lasts 3600 seconds, one hour. Leave it empty when cloud-role is empty.
+      duration. When it is empty, a sign-in lasts 3600 seconds, one hour. Leave it empty when cloud-identity is empty.
     required: false
     default: ""
   registry-host:
@@ -58,9 +59,9 @@ inputs:
   store-records:
     description: >-
       true or false. When true, the CLI also keeps each stage's record, and every file the record cites, in the run's
-      artifact store: the bucket that Iltero names for the run. It uses the credentials of cloud-role when that is set,
-      and otherwise the job's own cloud credentials. Set it to true only in a project linked to Iltero. When the CLI
-      cannot store the files, the step fails.
+      artifact store: the bucket that Iltero names for the run. It uses the credentials of cloud-identity when that is
+      set, and otherwise the job's own cloud credentials. Set it to true only in a project linked to Iltero. When the
+      CLI cannot store the files, the step fails.
     required: false
     default: "false"
   artifact-name:
@@ -123,7 +124,7 @@ runs:
         RETENTION_DAYS: ${{ inputs.retention-days }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
         REGISTRY_HOST: ${{ inputs.registry-host }}
-        CLOUD_ROLE: ${{ inputs.cloud-role }}
+        CLOUD_IDENTITY: ${{ inputs.cloud-identity }}
         CLOUD_REGION: ${{ inputs.cloud-region }}
         CLOUD_SESSION_SECONDS: ${{ inputs.cloud-session-seconds }}
       run: '"${GITHUB_ACTION_PATH}/../scripts/iac/deploy.sh" check'
@@ -144,7 +145,7 @@ runs:
         TOOL: ${{ inputs.tool }}
         ENVIRONMENT: ${{ inputs.environment }}
         REGISTRY_HOST: ${{ inputs.registry-host }}
-        CLOUD_ROLE: ${{ inputs.cloud-role }}
+        CLOUD_IDENTITY: ${{ inputs.cloud-identity }}
         CLOUD_REGION: ${{ inputs.cloud-region }}
         CLOUD_SESSION_SECONDS: ${{ inputs.cloud-session-seconds }}
         WRITE_REPORT: ${{ inputs.write-report }}

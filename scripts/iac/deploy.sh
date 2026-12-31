@@ -33,7 +33,7 @@
 #   8. iltero iac check --stage post_deploy, also after a failed apply.
 # The deploy stops at the first step that fails, and exits with its code.
 #
-# When CLOUD_ROLE is set, the deploy signs in to the cloud itself, again before
+# When CLOUD_IDENTITY is set, the deploy signs in to the cloud itself, again before
 # 1, the second plan of 5, 6, 7 and each reading of 9, so a long job does not
 # outlast its credentials. A failed sign-in stops the unit, except after the
 # apply: the deploy then records the apply with the credentials it has.
@@ -54,8 +54,8 @@
 #   TOOL            The IaC tool the stack uses: one of SUPPORTED_TOOLS in lib/tool.sh.
 #   REGISTRY_HOST   The private module registry's host name. Empty: no registry token.
 #   WRITE_REPORT    true or false. True: write a report of each unit's record.
-#   CLOUD_ROLE      The cloud role the deploy signs in as. Empty: the job's own credentials.
-#   CLOUD_REGION    The cloud region. Required with CLOUD_ROLE.
+#   CLOUD_IDENTITY  The identity in the cloud the deploy signs in as. Empty: the job's own credentials.
+#   CLOUD_REGION    The cloud region to sign in to. The cloud's adapter says whether it is required.
 #   CLOUD_SESSION_SECONDS
 #                   How long each sign-in lasts. Empty: the cloud adapter's default.
 #   STORE_RECORDS   true or false. True: keep each stage's record in the run's artifact store.
@@ -77,8 +77,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/post-verify.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/guard.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/tool.sh"
 
-# Terraform dates a plan to the second, and the CLI refuses a second plan that
-# is not newer than the checked plan. When the first plan finished in the
+# A plan can be dated to the second, and the CLI refuses a second plan that is
+# not newer than the checked plan. When the first plan finished in the
 # current second, the deploy waits this long before it plans again.
 readonly REPLAN_WAIT_SECONDS=1
 # The summary cells of a unit that stops because the deploy could not sign in
@@ -118,7 +118,7 @@ pass_job_environment() {
   TOOL_ENVIRONMENT_PAIRS=(${JOB_ENVIRONMENT_PAIRS[@]+"${JOB_ENVIRONMENT_PAIRS[@]}"})
 }
 
-# Signs in to the cloud again when the cloud-role input is set, and gives the
+# Signs in to the cloud again when the cloud-identity input is set, and gives the
 # tool the new credentials in place of the earlier ones. Returns non-zero when
 # the sign-in fails; the tool then keeps the earlier ones.
 renew_cloud_credentials() {

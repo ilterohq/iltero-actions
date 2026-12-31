@@ -1522,7 +1522,7 @@ ROLE_ARN="${ARN}:aws:iam::111122223333:role/deploy"
 # ARGS are NAME=VALUE pairs for the deploy's environment.
 deploy_with_role() {
   unset AWS_ACCESS_KEY_ID
-  export CLOUD_ROLE="${ROLE_ARN}" CLOUD_REGION="eu-west-1" GITHUB_RUN_ID="77"
+  export CLOUD_IDENTITY="${ROLE_ARN}" CLOUD_REGION="eu-west-1" GITHUB_RUN_ID="77"
   run env "$@" "${DEPLOY}" run production
 }
 
@@ -1536,12 +1536,12 @@ one_unit() {
 refuses_sign_in() {
   local role="$1" region="$2" seconds="$3" message="$4"
   unset AWS_ACCESS_KEY_ID
-  CLOUD_ROLE="${role}" CLOUD_REGION="${region}" CLOUD_SESSION_SECONDS="${seconds}" run "${DEPLOY}" check
+  CLOUD_IDENTITY="${role}" CLOUD_REGION="${region}" CLOUD_SESSION_SECONDS="${seconds}" run "${DEPLOY}" check
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"${message}"* ]] || { echo "${output}"; false; }
 }
 
-@test "with no cloud-role, the deploy signs in nowhere, and Terraform and the CLI get the job's own credentials" {
+@test "with no cloud-identity, the deploy signs in nowhere, and Terraform and the CLI get the job's own credentials" {
   deploy
   [ "${status}" -eq 0 ]
   ! grep -q "^sign-in" "${STUB_LOG}" || false
@@ -1550,18 +1550,45 @@ refuses_sign_in() {
 }
 
 @test "the cloud inputs are refused one without the other" {
-  refuses_sign_in "${ROLE_ARN}" "" "" "The cloud-role input requires the cloud-region input. Set cloud-region too."
-  refuses_sign_in "" eu-west-1 "" "require the cloud-role input"
-  refuses_sign_in "" "" 3600 "require the cloud-role input"
+  refuses_sign_in "${ROLE_ARN}" "" "" "On AWS, the cloud-identity input requires the cloud-region input. Set cloud-region too."
+  refuses_sign_in "" eu-west-1 "" "require the cloud-identity input"
+  refuses_sign_in "" "" 3600 "require the cloud-identity input"
 }
 
-@test "a cloud-role that is not a role's ARN is refused" {
-  refuses_sign_in deploy eu-west-1 "" "The cloud-role input must be the role's full identifier, as the cloud shows it, in a cloud the action can sign in to. It is 'deploy'."
+@test "a cloud-identity that is not a role's ARN is refused" {
+  refuses_sign_in deploy eu-west-1 "" "The cloud-identity input must be the identity's full identifier, as the cloud shows it, in a cloud the action can sign in to. It is 'deploy'."
   local role
   for role in "${ARN}:aws:iam::1234:role/deploy" "${ARN}:aws:iam::111122223333:user/deploy" "${ARN}:aws-cn:iam::111122223333:role/deploy" \
     "${ARN}:aws:iam::111122223333:role/" "${ARN}:aws:iam::111122223333:role/a b"; do
-    refuses_sign_in "${role}" eu-west-1 "" "The cloud-role input must be the Amazon Resource Name (ARN) of a role"
+    refuses_sign_in "${role}" eu-west-1 "" "The cloud-identity input must be the Amazon Resource Name (ARN) of a role"
   done
+}
+
+@test "a new cloud needs only its own adapter: the deploy signs in with it, and no region is required" {
+  unset AWS_ACCESS_KEY_ID
+  # A folder of its own: the deploy stops when the folder of the actions
+  # changes, and the stand-ins write beside it.
+  local copy="${BATS_TEST_TMPDIR}/actions/scripts"
+  mkdir -p "${BATS_TEST_TMPDIR}/actions"
+  cp -R "${REPO_ROOT}/scripts" "${copy}"
+  cat > "${copy}/iac/clouds/example.sh" << 'ADAPTER'
+CLOUD_CREDENTIAL_ENV+=(EXAMPLE_CLOUD_TOKEN)
+PREVIEW_CREDENTIAL_ENV+=(EXAMPLE_CLOUD_TOKEN=mock)
+CLOUD_SIGN_IN_ADAPTERS+=(example)
+example_accepts_identity() { [[ "$1" == *@example.test ]]; }
+example_check_sign_in() { [[ -z "$2$3" ]] || die "unexpected region or length"; }
+example_sign_in() {
+  echo "example-sign-in $1" >> "${STUB_LOG}"
+  CLOUD_SIGN_IN_PAIRS=(EXAMPLE_CLOUD_TOKEN=signed-in)
+}
+ADAPTER
+  export CLOUD_IDENTITY="deployer@example.test"
+  run "${copy}/iac/deploy.sh" check
+  [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+  run "${copy}/iac/deploy.sh" run production
+  [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+  grep -q "^example-sign-in deployer@example.test$" "${STUB_LOG}"
+  grep -qx "EXAMPLE_CLOUD_TOKEN=signed-in" "${BATS_TEST_TMPDIR}/terraform-env-plan-network"
 }
 
 @test "a cloud-region that is not a region, or one deploy cannot sign in to, is refused" {
@@ -1575,7 +1602,7 @@ refuses_sign_in() {
 @test "a role and a region that are not both in AWS GovCloud (US) are refused" {
   refuses_sign_in "${ROLE_ARN}" us-gov-west-1 "" "is not in AWS GovCloud (US), but the region"
   refuses_sign_in "${ARN}:aws-us-gov:iam::111122223333:role/deploy" eu-west-1 "" "is in AWS GovCloud (US), but the region"
-  CLOUD_ROLE="${ARN}:aws-us-gov:iam::111122223333:role/deploy" CLOUD_REGION=us-gov-west-1 run "${DEPLOY}" check
+  CLOUD_IDENTITY="${ARN}:aws-us-gov:iam::111122223333:role/deploy" CLOUD_REGION=us-gov-west-1 run "${DEPLOY}" check
   [ "${status}" -eq 0 ]
 }
 
@@ -1585,39 +1612,39 @@ refuses_sign_in() {
     refuses_sign_in "${ROLE_ARN}" eu-west-1 "${seconds}" "must be a whole number from 900 to 43200. It is '${seconds}'."
   done
   for seconds in 900 43200; do
-    CLOUD_ROLE="${ROLE_ARN}" CLOUD_REGION=eu-west-1 CLOUD_SESSION_SECONDS="${seconds}" run "${DEPLOY}" check
+    CLOUD_IDENTITY="${ROLE_ARN}" CLOUD_REGION=eu-west-1 CLOUD_SESSION_SECONDS="${seconds}" run "${DEPLOY}" check
     [ "${status}" -eq 0 ]
   done
 }
 
-@test "cloud-role is refused in a job that already has AWS credentials or a profile" {
+@test "cloud-identity is refused in a job that already has AWS credentials or a profile" {
   unset AWS_ACCESS_KEY_ID
   local name
   for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE; do
-    run env "${name}=x" CLOUD_ROLE="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" check
+    run env "${name}=x" CLOUD_IDENTITY="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" check
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"The job already has AWS credentials (${name} is set)"* ]]
-    run env "${name}=x" CLOUD_ROLE="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" run production
+    run env "${name}=x" CLOUD_IDENTITY="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" run production
     [ "${status}" -eq 1 ]
   done
   ! grep -q "^terraform" "${STUB_LOG}" || false
 }
 
-@test "cloud-role is refused in a job that sets another region" {
+@test "cloud-identity is refused in a job that sets another region" {
   unset AWS_ACCESS_KEY_ID
   local name
   for name in AWS_REGION AWS_DEFAULT_REGION; do
-    run env "${name}=us-east-1" CLOUD_ROLE="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" check
+    run env "${name}=us-east-1" CLOUD_IDENTITY="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" check
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"The job sets ${name} to 'us-east-1', but the cloud-region input is 'eu-west-1'."* ]]
-    run env "${name}=eu-west-1" CLOUD_ROLE="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" check
+    run env "${name}=eu-west-1" CLOUD_IDENTITY="${ROLE_ARN}" CLOUD_REGION=eu-west-1 "${DEPLOY}" check
     [ "${status}" -eq 0 ]
   done
 }
 
-@test "cloud-role needs id-token: write, also in a project not linked to the server" {
+@test "cloud-identity needs id-token: write, also in a project not linked to the server" {
   unset AWS_ACCESS_KEY_ID ACTIONS_ID_TOKEN_REQUEST_TOKEN
-  LINKED=false CLOUD_ROLE="${ROLE_ARN}" CLOUD_REGION=eu-west-1 run "${DEPLOY}" check
+  LINKED=false CLOUD_IDENTITY="${ROLE_ARN}" CLOUD_REGION=eu-west-1 run "${DEPLOY}" check
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"id-token: write"* ]]
 }
