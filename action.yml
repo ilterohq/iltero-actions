@@ -1,0 +1,33 @@
+name: Iltero Setup
+description: >-
+  Install the Iltero command-line tool (CLI) at a pinned version. It includes the evaluator, which runs the CLI's checks.
+author: Iltero
+
+branding:
+  icon: shield
+  color: blue
+
+outputs:
+  cli-version:
+    description: The installed version of the Iltero CLI, such as 1.2.3.
+    value: ${{ steps.cli.outputs.cli-version }}
+  cli-path:
+    description: Absolute path of the Iltero CLI.
+    value: ${{ steps.cli.outputs.cli-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the event and the runner
+      shell: bash
+      run: '"${GITHUB_ACTION_PATH}/scripts/setup.sh" check'
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+
+    - name: Install the Iltero CLI
+      id: cli
+      shell: bash
+      run: '"${GITHUB_ACTION_PATH}/scripts/setup.sh" cli'

@@ -1,0 +1,188 @@
+# =============================================================================
+# Iltero Actions - Scheduled checks
+# =============================================================================
+# Once a week, checks what the actions install on users' runners:
+#   - The Iltero CLI and the packages it needs (pins/cli-requirements.txt),
+#     against the public database of known vulnerabilities, with pip-audit.
+#   - The pinned Terraform version, against HashiCorp's newest release.
+# The workflow keeps one issue:
+#   - When a check finds something or does not finish, the workflow opens the
+#     issue, or updates the open one. It comments on the open issue when the
+#     result is new, because GitHub sends an email for a comment but not for
+#     an edited issue.
+#   - When both checks finish, their result replaces the text of the open
+#     issue. When they find nothing, the workflow closes the issue.
+#   - When a check does not finish, the open issue keeps its text, and the
+#     workflow adds the new result below it, once.
+#   - When the whole run breaks off, the open issue keeps its text, and the
+#     workflow only adds a comment.
+# The issue carries the label `scheduled-check`, which a maintainer creates
+# once by hand.
+# =============================================================================
+
+name: Scheduled checks
+
+on:
+  schedule:
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+
+# Least privilege: each job grants only what it needs.
+permissions: {}
+
+concurrency:
+  group: scheduled-checks
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check
+    # Forks do not run the checks.
+    if: github.repository == 'ilterohq/iltero-actions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # read the repository
+    outputs:
+      # clean, findings or partial. Without one of them, the issue job treats
+      # the check as one that did not finish.
+      result: ${{ steps.report.outputs.result }}
+      report: ${{ steps.report.outputs.report }}
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # The same Python as the setup action: pip-audit checks the packages for the Python it runs on.
+          python-version: '3.12'
+
+      - name: Install pip-audit
+        run: 'pip install --require-hashes --only-binary :all: -r .github/requirements/pip-audit.txt'
+
+      # Neither check stops the job when it finds something or fails, so one
+      # never hides the result of the other. The report says what happened.
+      - name: Audit the Iltero CLI and the packages it needs
+        id: audit
+        run: |
+          rc=0
+          pip-audit --strict --require-hashes --disable-pip --format json --desc off \
+            --output "${RUNNER_TEMP}/audit.json" -r pins/cli-requirements.txt || rc=$?
+          echo "code=${rc}" >> "${GITHUB_OUTPUT}"
+
+      - name: Compare the Terraform pin with the newest release
+        id: releases
+        run: |
+          rc=0
+          python3 -I scripts/check-pinned-releases.py --report "${RUNNER_TEMP}/releases.md" || rc=$?
+          echo "code=${rc}" >> "${GITHUB_OUTPUT}"
+
+      - name: Write the issue text
+        id: report
+        env:
+          AUDIT_CODE: ${{ steps.audit.outputs.code }}
+          RELEASES_CODE: ${{ steps.releases.outputs.code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          result="$(python3 -I scripts/scheduled-check-report.py \
+            --releases "${RUNNER_TEMP}/releases.md" --releases-code "${RELEASES_CODE}" \
+            --audit "${RUNNER_TEMP}/audit.json" --audit-code "${AUDIT_CODE}" \
+            --run-url "${RUN_URL}" --output "${RUNNER_TEMP}/issue.md")"
+          if [[ "${result}" == clean ]]; then
+            echo "result=clean" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          cat "${RUNNER_TEMP}/issue.md"
+          delimiter="report-$(openssl rand -hex 16)"
+          if grep -qxF "${delimiter}" "${RUNNER_TEMP}/issue.md"; then
+            echo "::error::The issue text holds the output delimiter."
+            exit 1
+          fi
+          {
+            echo "result=${result}"
+            echo "report<<${delimiter}"
+            cat "${RUNNER_TEMP}/issue.md"
+            echo "${delimiter}"
+          } >> "${GITHUB_OUTPUT}"
+
+  issue:
+    name: Open, update or close the issue
+    needs: [check]
+    # Only the default branch writes the issue. A scheduled run always runs on
+    # it, and its event may not name the repository.
+    if: >-
+      always() &&
+      needs.check.result != 'skipped' &&
+      (github.event_name == 'schedule' ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # open, update or close the scheduled-check issue
+
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHECK_RESULT: ${{ needs.check.result == 'success' && needs.check.outputs.result || 'unfinished' }}
+          REPORT: ${{ needs.check.outputs.report }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: "Scheduled check: Terraform pin and the Iltero CLI's dependencies"
+        run: |
+          # Only an open issue with the label, opened by this workflow and with
+          # the exact title, is updated or closed.
+          number="$(gh issue list --state open --label scheduled-check --author app/github-actions \
+            --json number,title --jq '[.[] | select(.title == env.TITLE) | .number] | first // empty')"
+          case "${CHECK_RESULT}" in
+            clean)
+              [[ -z "${number}" ]] || gh issue close "${number}" \
+                --comment "The scheduled check found nothing to report, so the workflow closed this issue. See the run: ${RUN_URL}"
+              ;;
+            findings | partial)
+              marker="$(grep -xE '<!-- findings [0-9a-f]{64} -->' <<< "${REPORT}")"
+              if [[ -z "${number}" ]]; then
+                gh issue create --title "${TITLE}" --label scheduled-check --body-file - <<< "${REPORT}"
+                exit 0
+              fi
+              # The comment comes before the edit: if the edit fails, the next
+              # run still sees the old marker and comments again.
+              current="$(gh issue view "${number}" --json body --jq .body)"
+              is_new=true
+              if grep -qF -- "${marker}" <<< "${current}"; then is_new=false; fi
+              body="${REPORT}"
+              comment="The result of the scheduled check changed. The text of this issue shows it. See the run: ${RUN_URL}"
+              # The findings that the open issue lists may still apply, so a
+              # partial result is added below them, once.
+              if [[ "${CHECK_RESULT}" == partial ]]; then
+                if [[ "${is_new}" == false ]]; then
+                  echo "The open issue already shows this result."
+                  exit 0
+                fi
+                body="${current}"$'\n\n---\n\n'"In a later run, at least one check did not finish. The findings above may still apply. The result of that run:"$'\n\n'"${REPORT}"
+                comment="At least one of the scheduled checks did not finish. This issue keeps its earlier text, and the new result is below it. See the run: ${RUN_URL}"
+              fi
+              if [[ "${is_new}" == true ]]; then
+                gh issue comment "${number}" --body "${comment}"
+              fi
+              gh issue edit "${number}" --body-file - <<< "${body}"
+              ;;
+            # The check failed, ran out of time or gave no result. The open
+            # issue keeps its text, because its findings may still apply.
+            *)
+              body="The scheduled check could not run to the end, so it may have missed a problem. See the run: ${RUN_URL}"
+              if [[ -z "${number}" ]]; then
+                gh issue create --title "${TITLE}" --label scheduled-check --body "${body}"
+              else
+                gh issue comment "${number}" --body "${body}"
+              fi
+              ;;
+          esac

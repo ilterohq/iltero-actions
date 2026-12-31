@@ -1,0 +1,23 @@
+version: 1
+iac_tool: terraform
+assertions:
+  paths:
+    - assertions
+  include_starter_assertions: false
+  custom_policies: []
+  scanner_check_mapping: null
+  iac_scanner_requirements: []
+  image_scanner_requirements: []
+  local_exceptions: null
+  values_known_after_deployment: postpone
+redaction:
+  additional_paths: []
+  exempt_paths: []
+environments:
+  e2e:
+    git_ref:
+      type: branch
+      name: main
+stages:
+  out_of_scope:
+    - post_verify

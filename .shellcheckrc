@@ -1,0 +1,15 @@
+# =============================================================================
+# ShellCheck configuration for iltero-actions
+# =============================================================================
+# See: https://github.com/koalaman/shellcheck/wiki/Directive
+# =============================================================================
+
+# Default shell dialect
+shell=bash
+
+# Disable specific checks:
+# SC1091 - Can't follow sourced file (dynamic paths)
+disable=SC1091
+
+# Enable optional checks
+enable=require-variable-braces

@@ -1,0 +1,101 @@
+name: Bug Report
+description: Report a bug or unexpected behavior
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Fill out the information below so that it can be investigated.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A clear and concise description of the bug.
+      placeholder: Describe the bug...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Steps to reproduce the behavior.
+      placeholder: |
+        1. Configure workflow with...
+        2. Run workflow with...
+        3. See error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happened. Include error messages and logs if available.
+    validations:
+      required: true
+
+  - type: input
+    id: action-version
+    attributes:
+      label: Action Version
+      description: The iltero-actions release your workflow pins, as the comment after each `uses:` line names it.
+      placeholder: "v0.3.0"
+    validations:
+      required: true
+
+  - type: input
+    id: tool
+    attributes:
+      label: IaC Tool
+      description: The infrastructure-as-code (IaC) tool your stack uses, as the `tool` input of `deploy` or `preview` names it.
+      placeholder: "terraform"
+    validations:
+      required: false
+
+  - type: input
+    id: tool-version
+    attributes:
+      label: IaC Tool Version
+      description: The `tool-version` output of `deploy` or `preview`, or the output of `terraform version`.
+      placeholder: "1.17.3"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: runner-os
+    attributes:
+      label: Runner OS
+      options:
+        - ubuntu-latest
+        - ubuntu-22.04
+        - ubuntu-24.04
+        - Other (specify in description)
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: Relevant parts of your workflow and `.iltero/config.yml` (redact any sensitive values).
+      render: yaml
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional Context
+      description: Any other context, screenshots, or log output.
+    validations:
+      required: false

@@ -1,0 +1,45 @@
+name: Iltero Close Run
+description: >-
+  Close the tracked run of this workflow run: a stack's change run, an application's build run, or an application's
+  image deploy run. The CLI then lists what is missing for each unit: assertions with no accepted result, documents
+  that Iltero did not accept, and stages with no accepted record.
+author: Iltero
+
+branding:
+  icon: lock
+  color: blue
+
+inputs:
+  environment:
+    description: >-
+      The environment the run deploys to, as given to the deploy, record-iac or record-image action. Give it alone to
+      close the stack's change run, or with application to close the image deploy run. Give at least one of the two.
+    required: false
+    default: ""
+  application:
+    description: >-
+      The application the run is about, as given to the record-image action. Give it alone to close the build run, or
+      with environment to close the image deploy run. Give at least one of the two.
+    required: false
+    default: ""
+  project-directory:
+    description: >-
+      The project's directory, relative to the repository root. Its .iltero/config.yml links the project to Iltero
+      and names the stack.
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Check the event and the job
+      shell: bash
+      run: '"${GITHUB_ACTION_PATH}/../scripts/close.sh" check'
+
+    - name: Close the run
+      shell: bash
+      working-directory: ${{ inputs.project-directory }}
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        APPLICATION: ${{ inputs.application }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/close.sh" close'

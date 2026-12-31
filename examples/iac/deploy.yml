@@ -1,0 +1,67 @@
+# Deploys a stack in a project not linked to Iltero: its .iltero/config.yml has
+# no platform section. On the runner, the deploy step checks each unit's plan,
+# applies the saved plan and records the deployment. For each unit whose record
+# requires the post-verify stage, it then checks that the deployed resources
+# still match what the apply left. The CLI sends nothing to Iltero. The last
+# step builds each unit's record package, checks it, and uploads the record
+# packages.
+#
+# To use this workflow, copy it into .github/workflows/ and replace:
+#   - each 0000000000000000000000000000000000000000 with the 40-character
+#     commit ID of the iltero-actions release you use;
+#   - each "# v0.3.0" on an Iltero step with that release's version;
+#   - the branch, the environment, the GitHub deployment environment, and the
+#     deploy role's Amazon Resource Name (ARN) and region.
+#
+# The pre-deploy stage checks facts that only Iltero holds, so the CLI leaves
+# it out of the record's scope in this project.
+#
+# List the folders of the project's own assertions under assertions.paths in
+# .iltero/config.yml, and leave assertions.include_starter_assertions false.
+# The starter assertions are the ones shipped with Iltero.
+
+name: Deploy infrastructure
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-24.04
+    # GitHub stops the job after this many minutes. Set it above the longest time
+    # the whole job can take.
+    timeout-minutes: 180
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read # check out the project
+      id-token: write # the job's identity token, for the deploy role
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Plan, check and apply each unit
+        id: deploy
+        uses: ilterohq/iltero-actions/deploy@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: production
+          # The action signs in to AWS as this role, again before each apply.
+          # When one apply can take more than an hour, set
+          # cloud-session-seconds above the time it takes, and raise the role's
+          # maximum session duration to match.
+          cloud-role: arn:aws:iam::111122223333:role/deploy
+          cloud-region: eu-west-1
+      - name: Build and check the record packages
+        if: always() && steps.deploy.outputs.records-directory != ''
+        uses: ilterohq/iltero-actions/verify@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: production
+          records-directory: ${{ steps.deploy.outputs.records-directory }}

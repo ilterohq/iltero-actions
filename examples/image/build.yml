@@ -1,0 +1,171 @@
+# Reference workflow for a team that builds a container image and records its
+# build in a project not linked to Iltero: its .iltero/config.yml has no
+# platform section.
+#
+# To use this workflow, copy it into .github/workflows/ and replace:
+#   - each 0000000000000000000000000000000000000000 with the 40-character
+#     commit ID of the iltero-actions release you use;
+#   - each "# v0.3.0" on an Iltero step with that release's version;
+#   - the branch, and the values of IMAGE_PLATFORMS and
+#     VULNERABILITY_DATABASE_AGE_LIMIT_DAYS.
+#
+# The image name comes from the repository.
+#
+# A push to main runs two jobs, each with only the rights it needs:
+#   build  checks the CPU architectures in IMAGE_PLATFORMS, then builds
+#          the image for each one and pushes it to the GitHub container
+#          registry.
+#          The build reads the source from the Git repository at the pushed
+#          commit, not from the checked-out folder, so the build's metadata
+#          names the commit the image was built from. In a private
+#          repository, the build reads the source with the job's token.
+#   record scans the pushed image with the scan-image step, then checks the
+#          image, its build's metadata and the scans with the record-image
+#          step. scan-image reads the image from the registry by its digest,
+#          with read access only, and scans the image of each architecture
+#          with Grype. The CLI records the image on the runner and sends
+#          nothing to Iltero.
+#          In a local run, no server verifies the commit the image was
+#          built from, so the assertion that reads that commit is undecided:
+#          the CLI has too little information to pass or fail it.
+#          The step sets fail-on-failed-assertions to false, so failed or
+#          undecided assertions, such as those on the scan's findings, do
+#          not stop the job: the record shows them.
+#          The step uploads the record as a workflow artifact.
+#
+# The build job passes the build's metadata to the record job as an artifact,
+# kept for one day. The record-image step keeps the metadata in the image's
+# record, byte for byte, and uploads the record as an artifact. For each scan
+# file, the record keeps a shorter copy that the CLI writes, so the record job
+# also uploads the scanners' own files as an artifact. The repository's
+# artifact retention setting decides how long GitHub keeps these artifacts.
+# The record-image step's retention-days input sets a number of days for the
+# record instead. In a public repository, anyone can download these artifacts
+# while GitHub keeps them, including the scan reports, which list the image's
+# vulnerabilities.
+#
+# The CLI refuses a file that holds a value it hides from records, such as a
+# secret a scanner found.
+#
+# To require a Grype scan of every architecture, set
+# assertions.image_scanner_requirements in .iltero/config.yml to
+# [{any_of: [grype]}]. To run Trivy as well, set the scanners input of
+# scan-image to grype,trivy and give record-image the Trivy database files
+# that scan-image names in its outputs.
+
+name: Build image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # The CPU architectures the image is built for, separated by commas with no
+  # spaces. The record job scans each one.
+  IMAGE_PLATFORMS: linux/amd64,linux/arm64
+  # How many days old, from 1 to 30, the scanner's vulnerability database may
+  # be. scan-image downloads the database on each run.
+  VULNERABILITY_DATABASE_AGE_LIMIT_DAYS: 7
+
+jobs:
+  build:
+    name: Build the image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read # build the source
+      packages: write # push the image to the GitHub container registry
+    outputs:
+      image: ${{ steps.build.outputs.image }}
+      pushed: ${{ steps.build.outputs.pushed }}
+    steps:
+      # A space or an empty entry in the list would make the build or the scans miss an architecture it names.
+      - name: Check the architectures to build
+        run: |
+          platform='[a-z0-9]+/[a-z0-9]+(/v[0-9]+)?'
+          [[ "${IMAGE_PLATFORMS}" =~ ^${platform}(,${platform})*$ ]] \
+            || { echo "::error::IMAGE_PLATFORMS must list one or more platforms, such as linux/amd64, separated by commas with no spaces."; exit 1; }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        name: Build and push
+        env:
+          REPOSITORY: ghcr.io/${{ github.repository }}
+          TAG: ${{ github.sha }}
+          # Only a private repository needs the job's token to read its source.
+          GIT_AUTH_TOKEN: ${{ github.event.repository.private && github.token || '' }}
+        run: |
+          repository="${REPOSITORY,,}"
+          source_access=()
+          [[ -z "${GIT_AUTH_TOKEN}" ]] || source_access=(--secret "id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN")
+          mkdir -p "${RUNNER_TEMP}/build"
+          docker buildx build --platform "${IMAGE_PLATFORMS}" --push \
+            --tag "${repository}:${TAG}" --metadata-file "${RUNNER_TEMP}/build/metadata.json" \
+            "${source_access[@]}" \
+            "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git#${GITHUB_SHA}"
+          digest="$(jq -r '."containerimage.digest"' "${RUNNER_TEMP}/build/metadata.json")"
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::The build's metadata file holds no image digest. Check in this step's log that the build pushed the image."; exit 1; }
+          echo "image=${repository}:${TAG}@${digest}" >> "${GITHUB_OUTPUT}"
+          echo "pushed=${repository}@${digest}" >> "${GITHUB_OUTPUT}"
+      - name: Pass the build's metadata to the record job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-build
+          path: ${{ runner.temp }}/build
+          retention-days: 1 # the record keeps the metadata; the artifact only carries it to the record job
+          if-no-files-found: error
+
+  record:
+    name: Scan and record the image
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read # read .iltero/config.yml
+      packages: read # read the image from the GitHub container registry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the build's metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-build
+          path: ${{ runner.temp }}/build
+      - name: Scan the image
+        id: scan
+        uses: ilterohq/iltero-actions/scan-image@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          image: ${{ needs.build.outputs.pushed }}
+          platforms: ${{ env.IMAGE_PLATFORMS }}
+          scanners: grype
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Keep the scanners' own files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-scans
+          path: ${{ steps.scan.outputs.scans-directory }}
+          if-no-files-found: error
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+
+      - name: Check and record the image
+        uses: ilterohq/iltero-actions/record-image@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: plan
+          image: ${{ needs.build.outputs.image }}
+          build-metadata: ${{ runner.temp }}/build/metadata.json
+          image-layout: ${{ steps.scan.outputs.image-layout }}
+          scanner-reports: ${{ steps.scan.outputs.scanner-reports }}
+          scanner-package-lists: ${{ steps.scan.outputs.scanner-package-lists }}
+          vulnerability-database-age-limit-days: ${{ env.VULNERABILITY_DATABASE_AGE_LIMIT_DAYS }}
+          fail-on-failed-assertions: false

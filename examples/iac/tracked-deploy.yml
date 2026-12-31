@@ -1,0 +1,147 @@
+# Deploys a stack linked to Iltero, in a tracked run.
+#
+# To use this workflow, copy it into .github/workflows/ and replace:
+#   - each 0000000000000000000000000000000000000000 with the 40-character
+#     commit ID of the iltero-actions release you use;
+#   - each "# v0.3.0" on an Iltero step with that release's version;
+#   - each environment's name, branch and GitHub deployment environment, and
+#     its deploy role's Amazon Resource Name (ARN) and region;
+#   - ILTERO_API_URL, with the address in platform.api_url in
+#     .iltero/config.yml. The two must be the same.
+#
+# The stack comes from the platform section of .iltero/config.yml.
+#
+# A push to an environment's branch deploys that environment in a tracked run:
+# the deploy job plans, checks, applies and records each unit in order. For
+# each unit whose record requires the post-verify stage, it then checks that
+# the deployed resources still match what the apply left. The plan stage's
+# check opens the run on Iltero, and each later stage joins it. The close job
+# closes the run when the deploy job succeeded. When the deploy job failed or
+# was canceled, a re-run of it opens a new run, which plans and applies again,
+# and the earlier run ends. When the job failed before any unit went past its
+# plan stage, the re-run joins the earlier run.
+
+name: Deploy infrastructure
+
+on:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  ILTERO_API_URL: https://api.iltero.com/v1
+
+jobs:
+  deploy-staging:
+    name: Deploy staging
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-24.04
+    # GitHub stops the job after this many minutes. Set it above the longest time
+    # the whole job can take.
+    timeout-minutes: 180
+    environment: staging
+    concurrency:
+      group: iltero-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read # check out the stack
+      id-token: write # the job's identity token, for Iltero and the deploy role
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Plan, check and apply each unit
+        uses: ilterohq/iltero-actions/deploy@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: staging
+          # The action signs in to AWS as this role, again before each apply.
+          # When one apply can take more than an hour, set
+          # cloud-session-seconds above the time it takes, and raise the role's
+          # maximum session duration to match.
+          cloud-role: arn:aws:iam::111122223333:role/iltero-deploy-staging
+          cloud-region: eu-west-1
+          # Set when the stack uses private modules from Iltero's module registry. The registry accepts the
+          # job's GitHub identity token from a repository bound to an Iltero organization.
+          # registry-host: registry.example.com
+
+  close-staging:
+    name: Close staging
+    needs: deploy-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: iltero-close-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read # read the stack's .iltero/config.yml
+      id-token: write # the job's identity token, for Iltero
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Close the run
+        uses: ilterohq/iltero-actions/close@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: staging
+
+  deploy-production:
+    name: Deploy production
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # GitHub stops the job after this many minutes. Set it above the longest time
+    # the whole job can take.
+    timeout-minutes: 180
+    environment: production
+    concurrency:
+      group: iltero-production
+      cancel-in-progress: false
+    permissions:
+      contents: read # check out the stack
+      id-token: write # the job's identity token, for Iltero and the deploy role
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Plan, check and apply each unit
+        uses: ilterohq/iltero-actions/deploy@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: production
+          # The action signs in to AWS as this role, again before each apply.
+          # When one apply can take more than an hour, set
+          # cloud-session-seconds above the time it takes, and raise the role's
+          # maximum session duration to match.
+          cloud-role: arn:aws:iam::111122223333:role/iltero-deploy-production
+          cloud-region: eu-west-1
+          # Set when the stack uses private modules from Iltero's module registry. The registry accepts the
+          # job's GitHub identity token from a repository bound to an Iltero organization.
+          # registry-host: registry.example.com
+
+  close-production:
+    name: Close production
+    needs: deploy-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: iltero-close-production
+      cancel-in-progress: false
+    permissions:
+      contents: read # read the stack's .iltero/config.yml
+      id-token: write # the job's identity token, for Iltero
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Close the run
+        uses: ilterohq/iltero-actions/close@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: production

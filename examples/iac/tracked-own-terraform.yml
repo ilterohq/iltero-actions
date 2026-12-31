@@ -1,0 +1,396 @@
+# Reference workflow for a team that runs Terraform itself, in a tracked run on
+# Iltero.
+#
+# To use this workflow, copy it into .github/workflows/ and replace:
+#   - each 0000000000000000000000000000000000000000 with the 40-character
+#     commit ID of the iltero-actions release you use;
+#   - each "# v0.3.0" on an Iltero step with that release's version;
+#   - the environment's name and branch, the GitHub deployment environment, the
+#     deploy role's Amazon Resource Name (ARN) and region, and the unit's name
+#     and directory;
+#   - ILTERO_API_URL, with the address in platform.api_url in
+#     .iltero/config.yml. The two must be the same.
+#
+# The stack comes from the platform section of .iltero/config.yml.
+#
+# A push to main deploys one unit to production. The job runs its own terraform
+# plan and apply. Iltero steps between them record each stage:
+#   plan         after terraform plan, from the saved plan;
+#   pre_deploy   before terraform apply, after the job plans again: stops the
+#                job when a blocking check fails, before anything is applied.
+#                Required when the tracked run expects it, which a run to
+#                production always does;
+#   post_deploy  after terraform apply, also when the apply failed;
+#   post_verify  after post_deploy: checks that the deployed resources still
+#                match what the apply left, from two readings of them taken at
+#                least 60 seconds apart. A reading is a refresh-only plan.
+#                Never apply one: it writes what it reads into the state, so
+#                drift no longer shows.
+# The plan stage's check opens the run on Iltero, and each later stage joins
+# it. Iltero accepts post_deploy only from the job that ran pre_deploy, so keep
+# pre_deploy, the apply and post_deploy in one job. The close job closes the
+# run when the deploy job succeeded. When the deploy job failed or was
+# canceled, a re-run of it opens a new run, which plans and applies again, and
+# the earlier run ends. When the job failed before any unit went past its plan
+# stage, the re-run joins the earlier run.
+#
+# Plan, apply, state and reading files stay in a folder in the runner's
+# temporary directory that only the job's user can read, never in the
+# checked-out repository. The last step of the deploy job deletes the folder.
+# The readings can hold secret values: never upload or keep them. The record
+# keeps no copy of them, only a digest of each reading. The pre_deploy step
+# reads the plan stage's record from the records directory.
+#
+# The Plan again step plans the unit a second time, just before pre_deploy,
+# with the same configuration and variables, into a file of its own. It first
+# waits one second, because Terraform dates a plan to the second and the CLI
+# refuses a second plan that is not newer than the checked plan. pre_deploy
+# gets the second plan as replan. The CLI compares it with the checked plan and
+# records only the result. The job never applies the second plan: the Apply
+# step applies the saved plan.
+#
+# A pre_deploy step in another job must download the records artifact and pass
+# its directory as records-directory. That job must also plan again, just
+# before pre_deploy, and give the saved-plan, plan and replan inputs.
+# saved-plan names the saved plan file the job will apply, plan names the plan
+# rendered from it with terraform show -json, and replan names the second plan.
+#
+# Each record-iac step sets store-records, so the CLI also keeps the stage's
+# record and every file it cites in the run's artifact store: the Amazon Simple
+# Storage Service (S3) bucket that Iltero names for the run, in the deploy
+# role's own account. The CLI uses the job's AWS credentials. The deploy role
+# needs s3:PutObject, s3:PutObjectRetention and s3:GetObjectRetention on the
+# objects arn:aws:s3:::BUCKET/<prefix>artifacts/<organization id>/*, where
+# <prefix> is the folder path inside the bucket that Iltero gives for the run's
+# artifact store, or empty. It needs kms:GenerateDataKey on the bucket's Key
+# Management Service (KMS) key, restricted with the kms:ViaService condition to
+# S3 in the bucket's region. The role, the bucket and its key are in one AWS
+# account.
+#
+# Terraform runs with a scrubbed environment, so Terraform and its providers
+# see only the variables in a list. Each of the five steps that run terraform
+# defines a scrubbed function. The function runs one command with only the
+# variables in its keep= list and the job's TF_VAR_ variables, which set the
+# Terraform configuration's input variables. The step's other commands also get
+# the job's other variables, except the four settings that the job's shell:
+# line removes. The list holds PATH, HOME, TF_DATA_DIR, the AWS credentials and
+# settings, and the proxy and certificate settings. To pass another variable
+# your Terraform reads, such as another cloud's credentials, add it to the
+# keep= list in all five steps. A step whose list lacks it runs Terraform
+# without it.
+#
+# Commit each unit's Terraform lock file, .terraform.lock.hcl, which records
+# the provider versions the unit uses. terraform init uses the file as
+# committed and never changes it.
+
+name: Deploy infrastructure
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  ILTERO_API_URL: https://api.iltero.com/v1
+
+jobs:
+  deploy:
+    name: Deploy production
+    runs-on: ubuntu-24.04
+    # GitHub stops the job after this many minutes. Set it above the longest time
+    # the whole job can take.
+    timeout-minutes: 180
+    environment: production
+    concurrency:
+      group: iltero-production
+      cancel-in-progress: false
+    permissions:
+      contents: read # check out the stack
+      id-token: write # the job's identity token, for Iltero and the deploy role
+    # The commands in this job's run steps, such as terraform, start without
+    # four of the job's settings. Two of them request its GitHub identity
+    # token. The other two, GITHUB_ENV and GITHUB_PATH, name the files that set
+    # variables and the search path for later steps. The actions still get all
+    # four. A step you add that writes to one of these files needs its own
+    # shell: bash line. That step gets all four settings, so use it only to
+    # write the file, and run terraform and scripts in other steps.
+    defaults:
+      run:
+        shell: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GITHUB_ENV -u GITHUB_PATH bash --noprofile --norc -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3 # the version deploy and preview install by default
+          terraform_wrapper: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/iltero-deploy-production
+          aws-region: eu-west-1
+      # Terraform's plan, apply log, state and readings go in one folder that
+      # only the job's user can read. The last step deletes it.
+      - name: Make a private folder for Terraform's files
+        run: install -d -m 700 "${RUNNER_TEMP}/terraform-work"
+      - name: Plan
+        working-directory: units/network
+        run: |
+          # Terraform runs with a scrubbed environment: it gets only the
+          # variables in this list and the job's TF_VAR_ variables. To pass
+          # another variable, see the comments at the top of this file.
+          scrubbed() (
+            keep=(PATH HOME TF_DATA_DIR
+              AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION
+              AWS_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CA_BUNDLE
+              HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR)
+            remove=()
+            while IFS= read -r -d '' entry; do
+              name="${entry%%=*}"
+              # Keep a variable that is in the list or starts with TF_VAR_.
+              [[ " ${keep[*]} " == *" ${name} "* || "${name}" == TF_VAR_* ]] || remove+=(-u "${name}")
+            done < <(env -0)
+            # Stop when the environment could not be read.
+            wait "$!"
+            exec env "${remove[@]}" "$@"
+          )
+          # Terraform writes this file when it cannot save the state after an
+          # apply. One from an earlier apply must be dealt with first.
+          [[ ! -e ./errored.tfstate && ! -L ./errored.tfstate ]] \
+            || { echo "::error::units/network already holds errored.tfstate, a state that an earlier apply could not save. If no other run has saved the unit's state since that apply, save this one with Terraform's 'state push' command. If another run has, import each resource that the unit's saved state does not list. Then delete the file and run the job again."; exit 1; }
+          scrubbed terraform init -input=false -lockfile=readonly
+          scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/terraform-work/network.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-plan.json"
+      - name: Check and record the plan
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: plan
+          environment: production
+          unit: network
+          store-records: true
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+      - name: Plan again
+        working-directory: units/network
+        run: |
+          # Terraform runs with a scrubbed environment: it gets only the
+          # variables in this list and the job's TF_VAR_ variables. To pass
+          # another variable, see the comments at the top of this file.
+          scrubbed() (
+            keep=(PATH HOME TF_DATA_DIR
+              AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION
+              AWS_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CA_BUNDLE
+              HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR)
+            remove=()
+            while IFS= read -r -d '' entry; do
+              name="${entry%%=*}"
+              # Keep a variable that is in the list or starts with TF_VAR_.
+              [[ " ${keep[*]} " == *" ${name} "* || "${name}" == TF_VAR_* ]] || remove+=(-u "${name}")
+            done < <(env -0)
+            # Stop when the environment could not be read.
+            wait "$!"
+            exec env "${remove[@]}" "$@"
+          )
+          # Terraform dates a plan to the second, and the CLI refuses a second
+          # plan that is not newer than the checked plan.
+          sleep 1
+          scrubbed terraform plan -input=false -out="${RUNNER_TEMP}/terraform-work/network-replan.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network-replan.tfplan" > "${RUNNER_TEMP}/terraform-work/network-replan.json"
+      - name: Run the pre-deploy check
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: pre_deploy
+          environment: production
+          unit: network
+          store-records: true
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+          replan: ${{ runner.temp }}/terraform-work/network-replan.json
+
+      # By default, a sign-in to AWS lasts an hour. The job signs in again before
+      # the apply, so the apply starts with a full hour. When an apply can take
+      # longer, add role-duration-seconds to this step, and raise the role's
+      # maximum session duration to match.
+      - name: Sign in to AWS again, before the apply
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/iltero-deploy-production
+          aws-region: eu-west-1
+      - id: apply
+        name: Apply
+        working-directory: units/network
+        run: |
+          # Terraform runs with a scrubbed environment: it gets only the
+          # variables in this list and the job's TF_VAR_ variables. To pass
+          # another variable, see the comments at the top of this file.
+          scrubbed() (
+            keep=(PATH HOME TF_DATA_DIR
+              AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION
+              AWS_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CA_BUNDLE
+              HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR)
+            remove=()
+            while IFS= read -r -d '' entry; do
+              name="${entry%%=*}"
+              # Keep a variable that is in the list or starts with TF_VAR_.
+              [[ " ${keep[*]} " == *" ${name} "* || "${name}" == TF_VAR_* ]] || remove+=(-u "${name}")
+            done < <(env -0)
+            # Stop when the environment could not be read.
+            wait "$!"
+            exec env "${remove[@]}" "$@"
+          )
+          scrubbed terraform apply -input=false -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-apply.ndjson"
+      # Reading and saving the state after a long apply needs a sign-in that is
+      # still valid. The job goes on when this one fails, so the apply is still
+      # recorded.
+      - name: Sign in to AWS again, after the apply
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/iltero-deploy-production
+          aws-region: eu-west-1
+      - id: state
+        name: Read the state
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+        working-directory: units/network
+        env:
+          APPLY_OUTCOME: ${{ steps.apply.outcome }}
+        run: |
+          # Terraform runs with a scrubbed environment: it gets only the
+          # variables in this list and the job's TF_VAR_ variables. To pass
+          # another variable, see the comments at the top of this file.
+          scrubbed() (
+            keep=(PATH HOME TF_DATA_DIR
+              AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION
+              AWS_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CA_BUNDLE
+              HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR)
+            remove=()
+            while IFS= read -r -d '' entry; do
+              name="${entry%%=*}"
+              # Keep a variable that is in the list or starts with TF_VAR_.
+              [[ " ${keep[*]} " == *" ${name} "* || "${name}" == TF_VAR_* ]] || remove+=(-u "${name}")
+            done < <(env -0)
+            # Stop when the environment could not be read.
+            wait "$!"
+            exec env "${remove[@]}" "$@"
+          )
+          # When the apply failed, Terraform's log says whether it saved the
+          # state. When it could not, Terraform writes the state to
+          # errored.tfstate. This step moves that file out of the repository and
+          # saves the state from it. The step fails when the state is not saved,
+          # or when the log does not say how the apply ended, so an older state
+          # is never recorded as the state after the apply.
+          # The file can hold secret values: never upload it. The last step
+          # deletes the moved file. If this step stops before it moves the file,
+          # delete the file yourself once you no longer need it.
+          # When this step fails, do this before the next deploy: check for a
+          # lock left on the state, compare the unit's record with the resources
+          # in AWS, and import each resource the state does not list. Never push
+          # a state with -force, and never add -lock-timeout to the push: after
+          # it waits for another run, the push could replace the state that run
+          # saved.
+          if [[ "${APPLY_OUTCOME}" == failure ]]; then
+            log="${RUNNER_TEMP}/terraform-work/network-apply.ndjson"
+            if grep -q '"Failed to persist state to backend"' "${log}"; then
+              [[ -f ./errored.tfstate && ! -L ./errored.tfstate ]] \
+                || { echo "::error::Terraform could not save the state after the apply, or keep a copy of it. Before the next deploy, follow the comments in this step of the workflow."; exit 1; }
+              mv ./errored.tfstate "${RUNNER_TEMP}/terraform-work/network-errored.tfstate"
+              scrubbed terraform state push "${RUNNER_TEMP}/terraform-work/network-errored.tfstate"
+            elif [[ -e ./errored.tfstate || -L ./errored.tfstate ]] || ! grep -q '^{"@level":"error"' "${log}"; then
+              echo "::error::Terraform's log does not say whether it saved the state after the apply. Before the next deploy, follow the comments in this step of the workflow."
+              exit 1
+            fi
+          fi
+          scrubbed terraform show -json > "${RUNNER_TEMP}/terraform-work/network-state.json"
+      - name: Record the apply
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: post_deploy
+          environment: production
+          unit: network
+          store-records: true
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+          apply-log: ${{ runner.temp }}/terraform-work/network-apply.ndjson
+          # Pass the state when the step that reads it succeeded. When it
+          # failed, set state-unreadable instead: the CLI then records the
+          # apply from the apply log alone, and the step fails.
+          state: ${{ steps.state.outcome == 'success' && format('{0}/terraform-work/network-state.json', runner.temp) || '' }}
+          state-unreadable: ${{ steps.state.outcome == 'failure' }}
+
+      - name: Sign in to AWS again, before the readings
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/iltero-deploy-production
+          aws-region: eu-west-1
+      - name: Read the deployed resources back
+        working-directory: units/network
+        run: |
+          # Terraform runs with a scrubbed environment: it gets only the
+          # variables in this list and the job's TF_VAR_ variables. To pass
+          # another variable, see the comments at the top of this file.
+          scrubbed() (
+            keep=(PATH HOME TF_DATA_DIR
+              AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION
+              AWS_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_CA_BUNDLE
+              HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR)
+            remove=()
+            while IFS= read -r -d '' entry; do
+              name="${entry%%=*}"
+              # Keep a variable that is in the list or starts with TF_VAR_.
+              [[ " ${keep[*]} " == *" ${name} "* || "${name}" == TF_VAR_* ]] || remove+=(-u "${name}")
+            done < <(env -0)
+            # Stop when the environment could not be read.
+            wait "$!"
+            exec env "${remove[@]}" "$@"
+          )
+          scrubbed terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-first.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network-first.tfplan" > "${RUNNER_TEMP}/terraform-work/network-first.json"
+          sleep 60
+          scrubbed terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-second.tfplan"
+          scrubbed terraform show -json "${RUNNER_TEMP}/terraform-work/network-second.tfplan" > "${RUNNER_TEMP}/terraform-work/network-second.json"
+      - name: Check the deployed resources
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: post_verify
+          environment: production
+          unit: network
+          store-records: true
+          refresh-only-plans: |
+            ${{ runner.temp }}/terraform-work/network-first.json
+            ${{ runner.temp }}/terraform-work/network-second.json
+          # The same state file that post_deploy took.
+          state: ${{ runner.temp }}/terraform-work/network-state.json
+      # This step runs even when an earlier step fails or the job is
+      # canceled, so Terraform's files do not stay on the runner.
+      - name: Delete Terraform's files
+        if: ${{ always() }}
+        run: rm -rf -- "${RUNNER_TEMP}/terraform-work"
+
+  close:
+    name: Close production
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: iltero-close-production
+      cancel-in-progress: false
+    permissions:
+      contents: read # read the stack's .iltero/config.yml
+      id-token: write # the job's identity token, for Iltero
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Close the run
+        uses: ilterohq/iltero-actions/close@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: production

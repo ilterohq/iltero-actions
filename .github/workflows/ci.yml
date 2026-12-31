@@ -1,0 +1,384 @@
+# =============================================================================
+# Iltero Actions - CI Pipeline
+# =============================================================================
+# Quality checks for the iltero-actions repository, and what each one covers:
+#   - Workflow linting (actionlint) — .github/workflows and the reference
+#     workflows in examples/. It does not read composite action files; yamllint
+#     and zizmor check them.
+#   - YAML linting (yamllint) — every YAML file in the repository.
+#   - Shell script analysis (shellcheck) — scripts/ and tests/test_helper.bash,
+#     at style severity.
+#   - Shell syntax (bash -n) — scripts/.
+#   - Python syntax (py_compile) — every tracked Python file.
+#   - NUL bytes — no tracked file holds one.
+#   - Behaviour and structure tests (BATS) — tests/.
+#   - Secret scanning (TruffleHog) — the whole repository and its history,
+#     verified secrets only.
+#   - Workflow security analysis (zizmor) — the workflows, the composite
+#     actions and the reference workflows.
+#   - Markdown linting — the documents named in the job.
+#   - Public surface (scripts/check-public-surface.sh) — no tracked file
+#     publishes anything internal.
+#   - End to end — the setup, preview and record-iac actions run on the test
+#     stack in tests/e2e/stack, with no cloud, in a project not linked to the
+#     server.
+#
+# =============================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+    secrets:
+      PUBLIC_SURFACE_PRIVATE_PATTERNS:
+        required: true
+
+# Least privilege: each job grants only what it needs.
+permissions: {}
+
+# A newer run for the same branch or pull request cancels the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ===========================================================================
+  # Lint: YAML, workflows, shell, Python syntax, NUL bytes, Markdown
+  # ===========================================================================
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # -----------------------------------------------------------------------
+      # Workflow and YAML linting
+      # -----------------------------------------------------------------------
+      # Pinned to an exact release and checked against its SHA-256 digest.
+      # Update VERSION and SHA256 together. Dependabot does not update them.
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="${RUNNER_TEMP}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "${archive}" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/actionlint-bin"
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}/actionlint-bin" actionlint
+          rm -f "${archive}"
+          echo "${RUNNER_TEMP}/actionlint-bin" >> "${GITHUB_PATH}"
+
+      # Lints .github/workflows and examples/. Not in a log group, so the
+      # findings show. -verbose prints the version and the files linted.
+      - name: Lint GitHub Actions workflows
+        run: |
+          # actionlint checks run: blocks with shellcheck, and skips that check
+          # without failing when shellcheck is missing, so the step first
+          # checks that shellcheck is installed.
+          command -v shellcheck > /dev/null \
+            || { echo "::error::shellcheck not found; actionlint would skip run: block analysis"; exit 1; }
+          actionlint -version
+          actionlint -color -verbose
+          actionlint -color -verbose examples/*/*.yml
+          # actionlint skips the shellcheck of a job that names its own shell
+          # command, as two examples do. So it also lints copies of the examples
+          # that name bash in its place.
+          copies="${RUNNER_TEMP}/examples-with-bash"
+          mkdir -p "${copies}"
+          for example in examples/*/*.yml; do
+            sed 's/^\( *shell: \)env .* bash .*{0}$/\1bash/' "${example}" > "${copies}/${example//\//-}"
+          done
+          ! grep -E '^ *shell: .*[{]0[}]' "${copies}"/*.yml || { echo "::error::An example names a shell command that this step does not replace with bash. Update the sed pattern in this step."; exit 1; }
+          actionlint -color "${copies}"/*.yml
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install yamllint
+        run: 'pip install --require-hashes --only-binary :all: -r .github/requirements/yamllint.txt'
+
+      - name: Lint YAML files
+        run: |
+          yamllint -c .yamllint.yml .
+
+      # -----------------------------------------------------------------------
+      # Shell Script Linting
+      # -----------------------------------------------------------------------
+      # --severity=style reports .shellcheckrc's require-variable-braces
+      # (SC2250). Not in a log group, so the findings show. shellcheck comes
+      # from the runner image; the log shows its version and the files checked.
+      - name: Lint shell scripts
+        run: |
+          shellcheck --version
+          # An unknown name in .shellcheckrc's enable= is ignored without a
+          # failure, so the step checks that the brace rule exists.
+          shellcheck --list-optional | grep -q 'require-variable-braces' \
+            || { echo "::error::require-variable-braces unavailable in this shellcheck"; exit 1; }
+          { find scripts -name '*.sh' -type f; echo tests/test_helper.bash; } | sort
+          { find scripts -name '*.sh' -type f; echo tests/test_helper.bash; } | \
+            xargs shellcheck --severity=style --format=gcc
+
+      - name: Check Python syntax
+        run: git ls-files -z -- '*.py' | xargs -0 -r python -I -m py_compile
+
+      - name: Check that no file holds a NUL byte
+        run: git ls-files -z | python -I scripts/find-nul-bytes.py
+
+      # -----------------------------------------------------------------------
+      # Markdown Linting
+      # -----------------------------------------------------------------------
+      - name: Lint Markdown
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          globs: |
+            README.md
+            CONTRIBUTING.md
+            CHANGELOG.md
+            SECURITY.md
+            CODE_OF_CONDUCT.md
+            docs/*.md
+            examples/*.md
+            .github/*.md
+
+  # ===========================================================================
+  # Security: secret scanning and workflow security analysis
+  # ===========================================================================
+  security:
+    name: Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write  # For uploading SARIF
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # Full history for secret scanning
+
+      # Scans the repository and its history for secrets, reporting only
+      # verified ones. The version input names the scanner's container image by
+      # release and digest, a fingerprint of its exact content. Without it, the
+      # action runs the newest image. When the action moves to a new release,
+      # change both the release and the digest here: Docker goes by the digest.
+      # Dependabot does not update them.
+      - name: Scan for secrets with TruffleHog
+        uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
+        with:
+          version: 3.100.2@sha256:95a65156437eb1a8c5504806f2cea2052a2d0ca08d105a44eae22017fe979332
+          extra_args: --only-verified
+
+      # Checks the workflows, the composite actions and the reference workflows
+      # for security issues, such as untrusted input reaching a command, broad
+      # permissions and exposed credentials.
+      - name: Scan workflows for security issues
+        run: |
+          pip install --require-hashes --only-binary :all: -r .github/requirements/zizmor.txt
+
+          # The findings are printed first: the SARIF upload may fail, and the
+          # log must still show them.
+          rc=0
+          echo "::group::zizmor findings"
+          zizmor --format plain . examples/*/*.yml || rc=$?
+          echo "::endgroup::"
+
+          zizmor --format sarif . examples/*/*.yml > results.sarif || true
+          exit "${rc}"
+
+      - name: Upload the workflow scan results
+        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: results.sarif
+        continue-on-error: true
+
+  # ===========================================================================
+  # Public surface: no tracked file publishes anything internal
+  # ===========================================================================
+  public-surface:
+    name: Public surface
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A pull request from a fork cannot read the secret, so there the check
+      # applies its generic rules only. Dependabot's pull requests read the
+      # Dependabot secret of the same name.
+      - name: Check that the repository publishes nothing internal
+        env:
+          PUBLIC_SURFACE_PRIVATE_PATTERNS: ${{ secrets.PUBLIC_SURFACE_PRIVATE_PATTERNS }}
+          PUBLIC_SURFACE_PRIVATE_PATTERNS_OPTIONAL: ${{ github.event.pull_request.head.repo.fork && '1' || '' }}
+        run: scripts/check-public-surface.sh
+
+  # ===========================================================================
+  # Test: Shell script syntax, BATS tests
+  # ===========================================================================
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test shell script syntax
+        run: |
+          echo "::group::Checking bash syntax"
+          find scripts -name '*.sh' -type f -print0 | while IFS= read -r -d '' script; do
+            echo "Syntax check: ${script}"
+            bash -n "${script}"
+          done
+          echo "::endgroup::"
+
+      - name: Install bats
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bats
+
+      - name: Run the Bats tests
+        run: bats --tap -r tests/
+
+      # The runner's user is not root. A job in a container often runs as root,
+      # and the guard then also limits what root may do.
+      - name: Run the guard's Bats tests as root
+        run: sudo bats --tap tests/iac/guard.bats
+
+  # ===========================================================================
+  # End to end: run the actions on a small test stack that needs no cloud
+  # ===========================================================================
+  # The test stack in tests/e2e/stack is a project not linked to the server. It
+  # holds one Terraform unit and one assertion that the unit passes. Every run
+  # sets up Iltero and records the plan with record-iac. A pull request also
+  # runs preview.
+  end-to-end:
+    name: End to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    env:
+      STACK: tests/e2e/stack
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # These steps run the actions from this checkout. zizmor asks for
+      # GitHub's newer "$/" form of these paths, which actionlint rejects.
+      - name: Set up Iltero
+        uses: ./ # zizmor: ignore[self-repository]
+
+      - name: Preview the test stack
+        id: preview
+        if: github.event_name == 'pull_request'
+        uses: ./preview # zizmor: ignore[self-repository]
+        with:
+          project-directory: ${{ env.STACK }}
+          environment: e2e
+
+      - name: Check the preview's outputs
+        if: github.event_name == 'pull_request'
+        env:
+          ENVIRONMENT: ${{ steps.preview.outputs.environment }}
+          COMMENT_ARTIFACT: ${{ steps.preview.outputs.comment-artifact }}
+          TOOL_PATH: ${{ steps.preview.outputs.tool-path }}
+        run: |
+          [[ "${ENVIRONMENT}" == e2e ]] \
+            || { echo "::error::The preview's environment output is '${ENVIRONMENT}', not e2e."; exit 1; }
+          [[ -n "${COMMENT_ARTIFACT}" ]] || { echo "::error::The preview's comment-artifact output is empty."; exit 1; }
+          [[ -x "${TOOL_PATH}" ]] || { echo "::error::The preview's tool-path output is not a program: '${TOOL_PATH}'."; exit 1; }
+
+      - name: Install Terraform
+        id: terraform
+        run: scripts/iac/install-tool.sh terraform ""
+
+      # Before it records a plan, record-iac checks that Terraform keeps the
+      # state outside the working directory. A small web server on the runner
+      # keeps the state for this job.
+      - name: Start a local server for the Terraform state
+        run: |
+          mkdir -p "${RUNNER_TEMP}/e2e-state"
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory "${RUNNER_TEMP}/e2e-state" \
+            > "${RUNNER_TEMP}/e2e-state.log" 2>&1 &
+          server=$!
+          for _ in $(seq 1 20); do
+            curl -s -o /dev/null http://127.0.0.1:8765/ && exit 0
+            kill -0 "${server}" 2> /dev/null || break
+            sleep 1
+          done
+          cat "${RUNNER_TEMP}/e2e-state.log" >&2
+          echo "::error::The state server did not start."
+          exit 1
+
+      - name: Plan the test stack
+        working-directory: ${{ env.STACK }}
+        env:
+          TERRAFORM: ${{ steps.terraform.outputs.tool-path }}
+          TF_DATA_DIR: ${{ runner.temp }}/e2e-plan/data
+          TF_IN_AUTOMATION: "1"
+          CHECKPOINT_DISABLE: "1"
+        run: |
+          plan="${RUNNER_TEMP}/e2e-plan"
+          mkdir -p "${plan}"
+          "${TERRAFORM}" init -input=false -no-color -lockfile=readonly -backend-config=config/backend/e2e.hcl
+          "${TERRAFORM}" plan -input=false -no-color -lock=false -out="${plan}/tfplan"
+          "${TERRAFORM}" show -json "${plan}/tfplan" > "${plan}/plan.json"
+
+      - name: Record the plan
+        id: record
+        uses: ./record-iac # zizmor: ignore[self-repository]
+        env:
+          TF_DATA_DIR: ${{ runner.temp }}/e2e-plan/data
+        with:
+          stage: plan
+          environment: e2e
+          unit: root
+          project-directory: ${{ env.STACK }}
+          plan: ${{ runner.temp }}/e2e-plan/plan.json
+          saved-plan: ${{ runner.temp }}/e2e-plan/tfplan
+          retention-days: 1
+
+      # The report lists each assertion the plan was checked against, with the
+      # number of resources it applied to. The test stack's assertion must have
+      # applied to the marker, its one resource.
+      - name: Check that the record was written and checked the assertion
+        env:
+          RECORDS: ${{ steps.record.outputs.records-directory }}
+          REPORTS: ${{ steps.record.outputs.report-directory }}
+          EXPECTED_REPORT_ROW: "| `EXAMPLE.IAC.RESOURCE.TERRAFORM.DATA.INPUT_SET` | `1.0.0` | The input of the test marker is e2e | 1 |"
+        run: |
+          [[ -f "${RECORDS}/units/root/car.json" ]] || { echo "::error::record-iac wrote no record for unit root."; exit 1; }
+          grep -qF "${EXPECTED_REPORT_ROW}" "${REPORTS}/root/record-report.md" \
+            || { echo "::error::The record's report does not show the test stack's assertion checking the marker."; exit 1; }

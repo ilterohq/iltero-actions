@@ -1,0 +1,110 @@
+name: Iltero Verify
+description: >-
+  Build the record package of each unit, or of one unit: a folder that holds the unit's record and every file the
+  record cites. Then check that the record is consistent with itself and with the files it cites. In a project linked
+  to Iltero, the job must set ILTERO_API_URL.
+author: Iltero
+
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  environment:
+    description: The environment the deploy or record-iac action recorded. The default artifact name includes it.
+    required: true
+  records-directory:
+    description: The records directory, from the records-directory output of the deploy or record-iac action.
+    required: true
+  unit:
+    description: >-
+      The name of one unit to check, as `iltero units list` prints it. When it is empty, the action checks every unit.
+      Use it after record-iac, which records one unit.
+    required: false
+    default: ""
+  project-directory:
+    description: The project's directory, relative to the repository root.
+    required: false
+    default: "."
+  write-report:
+    description: >-
+      true or false. When true, the CLI writes a report of each unit's record package for a person to read, as an HTML
+      page and as Markdown. The action uploads both as an artifact named after the artifact-name output, with -report
+      added. When the CLI does not write a report, the step finishes its work and then fails.
+    required: false
+    default: "true"
+  artifact-name:
+    description: >-
+      Name of the artifact that holds the record packages. Use only letters, digits, '.', '_' and '-'. When it is
+      empty, the name is iltero-record-packages-<environment>, or iltero-record-packages-<environment>-<unit> when unit
+      is set. The action always adds -attempt-<attempt>, the attempt number of the workflow run, so a re-run keeps the
+      record packages of earlier attempts. The artifact-name output gives the full name.
+    required: false
+    default: ""
+
+  retention-days:
+    description: >-
+      The number of days GitHub keeps the artifacts this action uploads, a whole number of 1 or more. When the
+      input is empty, the repository's own artifact retention setting applies.
+    required: false
+    default: ""
+
+  run-statement:
+    description: >-
+      The path of a run statement: the document Iltero signs when a tracked run ends. It lists the records Iltero
+      accepted, refused, or received but did not check. A relative path is relative to project-directory. The CLI
+      checks each unit's record against it. The step fails when the statement lists a record as refused or as received
+      but not checked, when it does not match the record, for example a statement of another run, or when the file is
+      not a run statement. When it is empty, the CLI checks the records without a run statement.
+    required: false
+    default: ""
+
+outputs:
+  artifact-name:
+    description: >-
+      The name of the artifact that holds the record packages.
+    value: ${{ steps.verify.outputs.artifact-name }}
+  report-directory:
+    description: The directory that holds the reports. Empty when write-report is false.
+    value: ${{ steps.verify.outputs.report-directory }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the event and the job
+      shell: bash
+      env:
+        RETENTION_DAYS: ${{ inputs.retention-days }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/iac/verify.sh" check'
+
+    - name: Build and verify each record
+      id: verify
+      shell: bash
+      working-directory: ${{ inputs.project-directory }}
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        RECORDS_DIRECTORY: ${{ inputs.records-directory }}
+        UNIT: ${{ inputs.unit }}
+        WRITE_REPORT: ${{ inputs.write-report }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        RUN_STATEMENT: ${{ inputs.run-statement }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/iac/verify.sh" run "${RECORDS_DIRECTORY}"'
+
+    - name: Upload the record packages
+      if: always() && steps.verify.outputs.packages-path != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.verify.outputs.artifact-name }}
+        path: ${{ steps.verify.outputs.packages-path }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: error
+
+    - name: Upload the reports
+      if: always() && steps.verify.outputs.report-directory != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.verify.outputs.artifact-name }}-report
+        path: ${{ steps.verify.outputs.report-directory }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: ignore

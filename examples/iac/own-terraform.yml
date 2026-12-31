@@ -1,0 +1,278 @@
+# Reference workflow for a team that runs Terraform itself, in a project not
+# linked to Iltero: its .iltero/config.yml has no platform section.
+#
+# To use this workflow, copy it into .github/workflows/ and replace:
+#   - each 0000000000000000000000000000000000000000 with the 40-character
+#     commit ID of the iltero-actions release you use;
+#   - each "# v0.3.0" on an Iltero step with that release's version;
+#   - the branch, the environment, the GitHub deployment environment, the
+#     deploy role's Amazon Resource Name (ARN) and region, and the unit's name
+#     and directory.
+#
+# A push to main deploys one unit to production. The job runs its own terraform
+# plan and apply. Iltero steps between them record each stage:
+#   plan         after terraform plan, from the saved plan and the Checkov and
+#                Trivy reports: stops the job when a check fails, before
+#                anything is applied;
+#   pre_deploy   before terraform apply: checks nothing here, and asks the CLI
+#                to confirm that the unit's record does not require the stage;
+#   post_deploy  after terraform apply, also when the apply failed;
+#   post_verify  after post_deploy: checks that the deployed resources still
+#                match what the apply left, from two readings of them taken at
+#                least 60 seconds apart. A reading is a refresh-only plan.
+#                Never apply one: it writes what it reads into the state, so
+#                drift no longer shows.
+# A last step builds the unit's record package, a folder that holds the record
+# and every file it cites, and checks that the record is consistent with itself
+# and with the files it cites.
+#
+# The job runs in the production deployment environment of GitHub, whose
+# protection rules, such as required reviewers, apply to it. Limit the
+# production environment's deployment branches to the default branch, and
+# let the deploy role's trust policy accept only jobs that run in that
+# environment (the identity token's subject
+# repo:<owner>/<repository>:environment:production).
+#
+# The CLI records each stage on the runner and sends nothing to Iltero. Each
+# record-iac step uploads the unit's records as a workflow artifact, and the
+# verify step uploads the record package as another.
+#
+# The pre-deploy stage checks facts that only Iltero holds, so the CLI leaves
+# it out of the record's scope in this project. The pre_deploy step checks
+# nothing. It asks the CLI to confirm that the unit's record does not require
+# the stage.
+#
+# Keep post_verify in scope, since this workflow takes the two readings it
+# needs: run iltero init with --expect-post-verify, or remove post_verify
+# from stages.out_of_scope.
+#
+# Plan, apply, state and reading files stay in a folder in the runner's
+# temporary directory that only the job's user can read, never in the
+# checked-out repository. The last step deletes the folder. The readings can
+# hold secret values: never upload or keep them. The record keeps no copy and
+# no digest of them.
+#
+# List the folders of the project's own assertions under assertions.paths in
+# .iltero/config.yml, and leave assertions.include_starter_assertions false.
+# The starter assertions are the ones shipped with Iltero.
+#
+# Commit each unit's Terraform lock file, .terraform.lock.hcl, which records
+# the provider versions the unit uses. terraform init uses the file as
+# committed and never changes it.
+
+name: Deploy infrastructure
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy production
+    runs-on: ubuntu-24.04
+    # GitHub stops the job after this many minutes. Set it above the longest time
+    # the whole job can take.
+    timeout-minutes: 180
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read # check out the project
+      id-token: write # the job's identity token, for the deploy role
+    # The commands in this job's run steps, such as terraform, start without
+    # four of the job's settings. Two of them request its GitHub identity
+    # token. The other two, GITHUB_ENV and GITHUB_PATH, name the files that set
+    # variables and the search path for later steps. The actions still get all
+    # four. A step you add that writes to one of these files needs its own
+    # shell: bash line. That step gets all four settings, so use it only to
+    # write the file, and run terraform and scripts in other steps.
+    defaults:
+      run:
+        shell: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GITHUB_ENV -u GITHUB_PATH bash --noprofile --norc -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3 # the version deploy and preview install by default
+          terraform_wrapper: false
+      - name: Install Iltero
+        uses: ilterohq/iltero-actions@0000000000000000000000000000000000000000 # v0.3.0
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/deploy
+          aws-region: eu-west-1
+      # Terraform's plan, apply log, state and readings go in one folder that
+      # only the job's user can read. The last step deletes it.
+      - name: Make a private folder for Terraform's files
+        run: install -d -m 700 "${RUNNER_TEMP}/terraform-work"
+      - name: Plan
+        working-directory: units/network
+        run: |
+          # Terraform writes this file when it cannot save the state after an
+          # apply. One from an earlier apply must be dealt with first.
+          [[ ! -e ./errored.tfstate && ! -L ./errored.tfstate ]] \
+            || { echo "::error::units/network already holds errored.tfstate, a state that an earlier apply could not save. If no other run has saved the unit's state since that apply, save this one with Terraform's 'state push' command. If another run has, import each resource that the unit's saved state does not list. Then delete the file and run the job again."; exit 1; }
+          terraform init -input=false -lockfile=readonly
+          terraform plan -input=false -out="${RUNNER_TEMP}/terraform-work/network.tfplan"
+          terraform show -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-plan.json"
+      # Scanners check the plan for security problems. Neither scan stops the
+      # job on a finding: the plan stage checks the reports against Iltero's
+      # assertions, and the CLI gives the verdict. Each scanner runs in its own
+      # container, from an image pinned by its digest, with no network. It sees
+      # only the plan as JSON, never the job's files or cloud credentials.
+      # --soft-fail keeps a failed check from failing this step. The CLI gives
+      # the verdict.
+      - name: Scan the plan with Checkov
+        run: |
+          docker run --rm --network none \
+            --volume "${RUNNER_TEMP}/terraform-work/network-plan.json:/scan/plan.json:ro" \
+            bridgecrew/checkov:3.3.8@sha256:c64ffb6d6fc8087c896341a2c697770a04a1cf558db04fa7b8129d8ca6bce336 \
+            -f /scan/plan.json --framework terraform_plan --output json --soft-fail \
+            > "${RUNNER_TEMP}/terraform-work/network-checkov.json"
+      # --skip-check-update keeps the checks that come with the Trivy release,
+      # so a plan is checked the same way each time. Trivy then logs an ERROR line
+      # that ends "Falling back to embedded checks". It is expected: those embedded
+      # checks are the release's own.
+      - name: Scan the plan with Trivy
+        run: |
+          docker run --rm --network none \
+            --volume "${RUNNER_TEMP}/terraform-work/network-plan.json:/scan/plan.json:ro" \
+            aquasec/trivy:0.72.0@sha256:cffe3f5161a47a6823fbd23d985795b3ed72a4c806da4c4df16266c02accdd6f \
+            config --include-non-failures --skip-check-update --format json /scan/plan.json \
+            > "${RUNNER_TEMP}/terraform-work/network-trivy.json"
+      - name: Check and record the plan
+        id: record-plan
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: plan
+          environment: production
+          unit: network
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+          scanner-reports: |
+            checkov ${{ runner.temp }}/terraform-work/network-checkov.json
+            trivy ${{ runner.temp }}/terraform-work/network-trivy.json
+      - name: Confirm that no pre-deploy check is required
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: pre_deploy
+          environment: production
+          unit: network
+
+      # By default, a sign-in to AWS lasts an hour. The job signs in again before
+      # the apply, so the apply starts with a full hour. When an apply can take
+      # longer, add role-duration-seconds to this step, and raise the role's
+      # maximum session duration to match.
+      - name: Sign in to AWS again, before the apply
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/deploy
+          aws-region: eu-west-1
+      - id: apply
+        name: Apply
+        working-directory: units/network
+        run: terraform apply -input=false -json "${RUNNER_TEMP}/terraform-work/network.tfplan" > "${RUNNER_TEMP}/terraform-work/network-apply.ndjson"
+      # Reading and saving the state after a long apply needs a sign-in that is
+      # still valid. The job goes on when this one fails, so the apply is still
+      # recorded.
+      - name: Sign in to AWS again, after the apply
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/deploy
+          aws-region: eu-west-1
+      - id: state
+        name: Read the state
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+        working-directory: units/network
+        env:
+          APPLY_OUTCOME: ${{ steps.apply.outcome }}
+        run: |
+          # When the apply failed, Terraform's log says whether it saved the
+          # state. When it could not, Terraform writes the state to
+          # errored.tfstate. This step moves that file out of the repository and
+          # saves the state from it. The step fails when the state is not saved,
+          # or when the log does not say how the apply ended, so an older state
+          # is never recorded as the state after the apply.
+          # The file can hold secret values: never upload it. The last step
+          # deletes the moved file. If this step stops before it moves the file,
+          # delete the file yourself once you no longer need it.
+          # When this step fails, do this before the next deploy: check for a
+          # lock left on the state, compare the unit's record with the resources
+          # in AWS, and import each resource the state does not list. Never push
+          # a state with -force, and never add -lock-timeout to the push: after
+          # it waits for another run, the push could replace the state that run
+          # saved.
+          if [[ "${APPLY_OUTCOME}" == failure ]]; then
+            log="${RUNNER_TEMP}/terraform-work/network-apply.ndjson"
+            if grep -q '"Failed to persist state to backend"' "${log}"; then
+              [[ -f ./errored.tfstate && ! -L ./errored.tfstate ]] \
+                || { echo "::error::Terraform could not save the state after the apply, or keep a copy of it. Before the next deploy, follow the comments in this step of the workflow."; exit 1; }
+              mv ./errored.tfstate "${RUNNER_TEMP}/terraform-work/network-errored.tfstate"
+              terraform state push "${RUNNER_TEMP}/terraform-work/network-errored.tfstate"
+            elif [[ -e ./errored.tfstate || -L ./errored.tfstate ]] || ! grep -q '^{"@level":"error"' "${log}"; then
+              echo "::error::Terraform's log does not say whether it saved the state after the apply. Before the next deploy, follow the comments in this step of the workflow."
+              exit 1
+            fi
+          fi
+          terraform show -json > "${RUNNER_TEMP}/terraform-work/network-state.json"
+      - name: Record the apply
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: post_deploy
+          environment: production
+          unit: network
+          plan: ${{ runner.temp }}/terraform-work/network-plan.json
+          saved-plan: ${{ runner.temp }}/terraform-work/network.tfplan
+          apply-log: ${{ runner.temp }}/terraform-work/network-apply.ndjson
+          # Pass the state when the step that reads it succeeded. When it
+          # failed, set state-unreadable instead: the CLI then records the
+          # apply from the apply log alone, and the step fails.
+          state: ${{ steps.state.outcome == 'success' && format('{0}/terraform-work/network-state.json', runner.temp) || '' }}
+          state-unreadable: ${{ steps.state.outcome == 'failure' }}
+
+      - name: Sign in to AWS again, before the readings
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/deploy
+          aws-region: eu-west-1
+      - name: Read the deployed resources back
+        working-directory: units/network
+        run: |
+          terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-first.tfplan"
+          terraform show -json "${RUNNER_TEMP}/terraform-work/network-first.tfplan" > "${RUNNER_TEMP}/terraform-work/network-first.json"
+          sleep 60
+          terraform plan -input=false -refresh-only -lock-timeout=5m -out="${RUNNER_TEMP}/terraform-work/network-second.tfplan"
+          terraform show -json "${RUNNER_TEMP}/terraform-work/network-second.tfplan" > "${RUNNER_TEMP}/terraform-work/network-second.json"
+      - name: Check the deployed resources
+        uses: ilterohq/iltero-actions/record-iac@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          stage: post_verify
+          environment: production
+          unit: network
+          refresh-only-plans: |
+            ${{ runner.temp }}/terraform-work/network-first.json
+            ${{ runner.temp }}/terraform-work/network-second.json
+          # The same state file that post_deploy took.
+          state: ${{ runner.temp }}/terraform-work/network-state.json
+      # Runs when the plan stage wrote the records directory, also when a later step failed.
+      - name: Build and check the record package
+        if: ${{ !cancelled() && steps.record-plan.outputs.records-directory != '' }}
+        uses: ilterohq/iltero-actions/verify@0000000000000000000000000000000000000000 # v0.3.0
+        with:
+          environment: production
+          unit: network
+          records-directory: ${{ steps.record-plan.outputs.records-directory }}
+      # This step runs even when an earlier step fails or the job is
+      # canceled, so Terraform's files do not stay on the runner.
+      - name: Delete Terraform's files
+        if: ${{ always() }}
+        run: rm -rf -- "${RUNNER_TEMP}/terraform-work"

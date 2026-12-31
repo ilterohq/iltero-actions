@@ -1,0 +1,204 @@
+name: Iltero Record IaC
+description: >-
+  Check and record one stage of a unit's change, in a job that runs Terraform itself.
+author: Iltero
+
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  stage:
+    description: >-
+      The stage to record. plan: after terraform plan. pre_deploy: before terraform apply. post_deploy: after terraform
+      apply, also when the apply failed. post_verify: after post_deploy, to check that the deployed resources still
+      match what the apply left. In a tracked run (a run that Iltero opens for a project linked to it), record
+      pre_deploy unless the environment policy leaves it out. A run to a production environment always expects it.
+      Without it, post_deploy records the apply and then fails. Record pre_deploy and post_deploy in the same job. When
+      the unit's record does not require pre_deploy or post_verify, the step checks nothing and the job summary reads
+      "not required". On pull_request events, only plan is allowed, and the CLI checks it locally.
+    required: true
+  environment:
+    description: >-
+      The environment the change deploys to, such as production.
+    required: true
+  unit:
+    description: The unit's name, as `iltero units list` prints it.
+    required: true
+  project-directory:
+    description: The project's directory, relative to the repository root. File inputs are relative to it.
+    required: false
+    default: "."
+  plan:
+    description: >-
+      The saved plan as JSON, from `terraform show -json`. Required at plan and post_deploy. At pre_deploy in a project
+      linked to Iltero, give the plan made from the saved plan file this job applies. It is required there when the
+      unit's record requires the stage, and the CLI refuses any plan other than the one the plan stage checked. Leave
+      it empty at post_verify, and at pre_deploy in a project not linked to Iltero.
+    required: false
+    default: ""
+  saved-plan:
+    description: >-
+      The saved plan file, from `terraform plan -out`. Required at plan and post_deploy. At pre_deploy in a project
+      linked to Iltero, give the file this job applies, in every run. A re-run needs it, and so does a job that applies
+      a plan made in an earlier job. The CLI refuses any file other than the one the plan stage checked. Leave it empty
+      at post_verify, and at pre_deploy in a project not linked to Iltero.
+    required: false
+    default: ""
+  replan:
+    description: >-
+      Only at pre_deploy, in a project linked to Iltero. A second plan as JSON, made just before pre_deploy in the job
+      that applies. The CLI compares it with the checked plan and records only the result. Make it with `terraform plan
+      -out=FILE`, with the same configuration and variables as the first plan, then `terraform show -json FILE`. Start
+      it at least one second after the first plan finished, because the CLI refuses a second plan that is not newer.
+      Keep both files in the runner's temporary directory, apart from the saved plan, and never apply them. Make it
+      before pre_deploy starts. Give it in every run: a re-run needs it, and so does a job that applies a plan made in
+      an earlier job. Leave it empty everywhere else.
+    required: false
+    default: ""
+  scanner-reports:
+    description: >-
+      Plan only. JSON reports of Checkov or Trivy, scanners that check the plan for security problems. One per line:
+      the scanner (checkov or trivy), a space, then the report's path. At most one report for each scanner. Scan the
+      file the plan input names. examples/iac/own-terraform.yml shows both scan commands, each in a container with no
+      network and only the plan mounted. Keep their options, and never add Checkov's `--quiet`, which leaves out the
+      checks that passed. Run each scanner where it cannot reach the job's files or cloud credentials. Use this input
+      only in a project not linked to Iltero, or on pull_request events. In a linked project, on any other event, the
+      CLI refuses the reports and the step fails: the run's settings decide which checks run. Leave it empty at the
+      other stages.
+    required: false
+    default: ""
+  apply-log:
+    description: >-
+      The output of `terraform apply -json` of the saved plan. Required at post_deploy. Leave it empty at the other
+      stages.
+    required: false
+    default: ""
+  state:
+    description: >-
+      The state after the apply, from `terraform show -json`. Required at post_deploy, unless state-unreadable is
+      true. Required at post_verify too: give the same file that post_deploy took, so the CLI can finish the checks
+      the plan stage left until after the apply. Leave it empty at plan and pre_deploy.
+    required: false
+    default: ""
+  state-unreadable:
+    description: >-
+      true or false. For the post_deploy stage only. Set it to true when `terraform show -json` could not read the
+      state after the apply, or when that state was not saved, and leave state empty. The CLI then records
+      the apply from the apply log alone, and the step fails.
+    required: false
+    default: "false"
+  refresh-only-plans:
+    description: >-
+      The two readings of the deployed resources, as JSON, one path per line, in the order they were taken. Required
+      at post_verify. Leave it empty at the other stages. A reading is a refresh-only plan: Terraform reads the
+      deployed resources and changes nothing. Make each with `terraform plan -refresh-only -out=FILE`, then
+      `terraform show -json FILE`. Take the second at least 60 seconds after the first. Drift is a difference between
+      a deployed resource and what the apply left. The second reading shows whether a difference lasts. Never run
+      `terraform apply -refresh-only`: it writes what it reads into the state, so drift no longer shows.
+    required: false
+    default: ""
+  records-directory:
+    description: >-
+      The directory where the CLI keeps the records. When it is empty, the action uses one directory for each
+      environment and project-directory, in the runner's temporary directory, so give every stage the same
+      project-directory. A relative path is relative to project-directory. pre_deploy stops when the directory holds no
+      record of the unit. When pre_deploy runs in a different job from plan, download the plan job's records artifact
+      and pass its directory here.
+    required: false
+    default: ""
+  write-report:
+    description: >-
+      true or false. When true, the CLI writes a report of the unit's record for a person to read, as an HTML page and
+      as Markdown. The action uploads both as an artifact named after the artifact-name output, with -report added.
+      When the CLI does not write a report, the step finishes its work and then fails.
+    required: false
+    default: "true"
+  store-records:
+    description: >-
+      true or false. When true, the CLI also keeps the stage's record, and every file the record cites, in the run's
+      artifact store: the bucket that Iltero names for the run. It uses the job's own cloud credentials. Set it to true
+      only in a project linked to Iltero. It has no effect on pull_request events. When the CLI cannot store the files,
+      the step fails.
+    required: false
+    default: "false"
+  artifact-name:
+    description: >-
+      Name of the artifact that holds the records. Use only letters, digits, '.', '_' and '-'. When it is empty, the
+      name is iltero-records-<environment>-<unit>. The action always adds -attempt-<attempt>, the attempt number of the
+      workflow run, so a re-run keeps the records of earlier attempts. The artifact-name output gives the full name.
+      Each step replaces the artifact with the records in records-directory. Two jobs that record the same environment
+      and unit from different records directories need different names.
+    required: false
+    default: ""
+
+  retention-days:
+    description: >-
+      The number of days GitHub keeps the artifacts this action uploads, a whole number of 1 or more. When the
+      input is empty, the repository's own artifact retention setting applies.
+    required: false
+    default: ""
+
+outputs:
+  records-directory:
+    description: The directory that holds the records.
+    value: ${{ steps.record.outputs.records-directory }}
+  report-directory:
+    description: The directory that holds the reports. Empty when write-report is false.
+    value: ${{ steps.record.outputs.report-directory }}
+  artifact-name:
+    description: The name of the artifact that holds the records.
+    value: ${{ steps.record.outputs.artifact-name }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the event and the job
+      shell: bash
+      env:
+        RETENTION_DAYS: ${{ inputs.retention-days }}
+        STAGE: ${{ inputs.stage }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/iac/record.sh" check "${STAGE}"'
+
+    - name: Record the stage
+      id: record
+      shell: bash
+      working-directory: ${{ inputs.project-directory }}
+      env:
+        STAGE: ${{ inputs.stage }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        UNIT: ${{ inputs.unit }}
+        PLAN: ${{ inputs.plan }}
+        SAVED_PLAN: ${{ inputs.saved-plan }}
+        REPLAN: ${{ inputs.replan }}
+        SCANNER_REPORTS: ${{ inputs.scanner-reports }}
+        APPLY_LOG: ${{ inputs.apply-log }}
+        STATE: ${{ inputs.state }}
+        STATE_UNREADABLE: ${{ inputs.state-unreadable }}
+        REFRESH_ONLY_PLANS: ${{ inputs.refresh-only-plans }}
+        RECORDS_DIRECTORY: ${{ inputs.records-directory }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        WRITE_REPORT: ${{ inputs.write-report }}
+        STORE_RECORDS: ${{ inputs.store-records }}
+      run: '"${GITHUB_ACTION_PATH}/../scripts/iac/record.sh" run "${STAGE}"'
+
+    - name: Upload the records
+      if: always() && steps.record.outputs.records-directory != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.record.outputs.artifact-name }}
+        path: ${{ steps.record.outputs.records-directory }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: warn
+        overwrite: true
+
+    - name: Upload the reports
+      if: always() && steps.record.outputs.report-directory != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.record.outputs.artifact-name }}-report
+        path: ${{ steps.record.outputs.report-directory }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: ignore
+        overwrite: true
