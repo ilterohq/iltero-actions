@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-rc.3] - 2027-01-01
+
+The `setup` action now installs version 0.9.0rc1 of the Iltero CLI, a release candidate: a version published for testing
+before the final version. You do not need to change your workflows, because no input or output of the actions changes.
+
 ## [0.3.0-rc.2] - 2026-12-31
 
 The `cloud-role` input of `deploy` is now `cloud-identity`, a name that fits any cloud. Its value stays the same: the
